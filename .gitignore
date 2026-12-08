@@ -1,20 +1,46 @@
+# Backend de NexCore (lo general está en ../.gitignore)
+
 # Dependencias
 node_modules/
 
-# Variables de entorno (contienen credenciales)
+# Variables de entorno (contienen credenciales). Solo se sube .env.example.
 .env
 .env.*
 !.env.example
 
-# Logs
+# Configuración del agente de monitoreo (lleva el secreto del servidor)
+nexcore-agent.env
+
+# Llaves y certificados reales. Los de tests/fixtures son SOLO de pruebas
+# (certificado autofirmado para localhost) y sí se suben: las pruebas los usan.
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+!tests/fixtures/*.key
+!tests/fixtures/*.crt
+
+# Archivos subidos por los usuarios (almacenamiento privado: STORAGE_DIR)
+storage/
+
+# Copias de seguridad y volcados de la base de datos
+backups/
+*.sql
+*.sql.gz
+*.dump
+*.bak
+
+# Logs (PM2 y aplicación)
 logs/
 *.log
 npm-debug.log*
 
-# Archivos subidos por usuarios (almacenamiento privado)
-storage/
-
-# Cobertura y sistema
+# Cobertura de pruebas y temporales
 coverage/
+.nyc_output/
+tmp/
+
+# Sistema
 .DS_Store
 Thumbs.db

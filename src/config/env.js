@@ -118,6 +118,9 @@ const config = Object.freeze({
   app: Object.freeze({
     name: 'NexCore API',
     port: toPort(process.env.PORT, 4000),
+    // Interfaz donde escucha. En producción, solo 127.0.0.1: la API se publica
+    // únicamente a través de Nginx (Fase 30). Vacío fuera de producción = todas.
+    host: (process.env.HOST || '').trim() || (nodeEnv === 'production' ? '127.0.0.1' : undefined),
     apiPrefix: '/api/v1',
     // Número de proxies de confianza (Nginx = 1). Necesario para leer la IP real.
     trustProxy: Number.parseInt(process.env.TRUST_PROXY || '0', 10),

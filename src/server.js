@@ -27,9 +27,9 @@ async function start() {
     process.exit(1);
   }
 
-  server = app.listen(config.app.port, () => {
+  server = app.listen(config.app.port, config.app.host, () => {
     console.log(
-      `${config.app.name} escuchando en http://localhost:${config.app.port}${config.app.apiPrefix} [${config.env}]`
+      `${config.app.name} escuchando en http://${config.app.host ?? 'localhost'}:${config.app.port}${config.app.apiPrefix} [${config.env}]`
     );
   });
 
