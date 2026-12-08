@@ -1,0 +1,56 @@
+{
+  "name": "nexcore-backend",
+  "version": "0.1.0",
+  "description": "NexCore — API del centro de operaciones de Nexoon",
+  "private": true,
+  "main": "src/server.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "pretest": "node tests/setup/reset-test-db.js",
+    "test": "node --test --test-concurrency=1 \"tests/**/*.test.js\"",
+    "db:create": "sequelize-cli db:create",
+    "db:migrate": "sequelize-cli db:migrate",
+    "db:migrate:undo": "sequelize-cli db:migrate:undo",
+    "db:migrate:status": "sequelize-cli db:migrate:status",
+    "db:seed": "sequelize-cli db:seed:all",
+    "db:seed:undo": "sequelize-cli db:seed:undo:all",
+    "migration:new": "sequelize-cli migration:generate --name",
+    "seed:new": "sequelize-cli seed:generate --name",
+    "db:test:reset": "node tests/setup/reset-test-db.js",
+    "jobs:sessions-cleanup": "node src/jobs/session-cleanup.job.js",
+    "jobs:licenses": "node src/jobs/licenses.job.js",
+    "jobs:email": "node src/jobs/email.job.js",
+    "jobs:monitoring": "node src/jobs/monitoring.job.js",
+    "keys:license": "node scripts/generate-license-keys.js",
+    "jobs:reminders": "node src/jobs/reminders.job.js"
+  },
+  "author": "Nexoon",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "bcrypt": "^6.0.0",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "exceljs": "4.4.0",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.4",
+    "express-validator": "^7.3.2",
+    "helmet": "^8.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "morgan": "^1.12.1",
+    "multer": "^2.5.0",
+    "mysql2": "^3.24.6",
+    "nodemailer": "10.6.0",
+    "pdfkit": "0.20.2",
+    "sequelize": "^6.37.8"
+  },
+  "devDependencies": {
+    "sequelize-cli": "^6.6.5",
+    "supertest": "^7.3.2"
+  }
+}

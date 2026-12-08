@@ -1,0 +1,12 @@
+'use strict';
+
+// Le indica a Sequelize CLI dónde están la configuración, los modelos,
+// las migraciones y los seeders (todo dentro de src/api).
+const path = require('node:path');
+
+module.exports = {
+  config: path.resolve(__dirname, 'src', 'api', 'config', 'config.js'),
+  'models-path': path.resolve(__dirname, 'src', 'api', 'models'),
+  'migrations-path': path.resolve(__dirname, 'src', 'api', 'migrations'),
+  'seeders-path': path.resolve(__dirname, 'src', 'api', 'seeders'),
+};
