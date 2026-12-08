@@ -217,10 +217,10 @@ Abre `https://nexcore.nexoondev.io`, entra con tu usuario y cambia la clave temp
 
 ## 13. Respaldo diario (base de datos y documentos)
 
-La clave de MySQL va en un archivo privado, no en el cron (en el cron la vería cualquiera con `ps`):
+La clave de MySQL va en un archivo privado, no en el cron (en el cron la vería cualquiera con `ps`). **No uses `~/.my.cnf`**: lo leen todos los programas MySQL de tu usuario y tiene prioridad sobre `MYSQL_PWD`, así que rompería los respaldos de Carlos y Armando.
 
 ```bash
-nano ~/.my.cnf
+nano ~/.nexcore-my.cnf
 ```
 
 ```
@@ -231,7 +231,7 @@ host=127.0.0.1
 ```
 
 ```bash
-chmod 600 ~/.my.cnf
+chmod 600 ~/.nexcore-my.cnf
 mkdir -p ~/respaldos/nexcore
 bash ~/apps/nexcore/deploy/backup.sh --check
 bash ~/apps/nexcore/deploy/backup.sh
@@ -251,7 +251,7 @@ Cada noche quedan `nexcore_db_FECHA.sql.gz` (la base) y `nexcore_docs_FECHA.tar.
 
 ```bash
 pm2 stop nexcore-api
-gunzip -c ~/respaldos/nexcore/nexcore_db_FECHA.sql.gz | mysql --defaults-file=~/.my.cnf nexcore
+gunzip -c ~/respaldos/nexcore/nexcore_db_FECHA.sql.gz | mysql --defaults-file=~/.nexcore-my.cnf nexcore
 tar -xzf ~/respaldos/nexcore/nexcore_docs_FECHA.tar.gz -C ~/data/nexcore
 pm2 start nexcore-api
 ```
@@ -287,5 +287,5 @@ Las pantallas se actualizan solas en Netlify al subir cambios al repositorio del
 - [ ] Subir un documento de prueba funciona y aparece en `~/data/nexcore/storage`.
 - [ ] `pm2 ls` muestra `nexcore-api` en línea y `pm2 save` está hecho.
 - [ ] El `.env` ya no tiene `ADMIN_PASSWORD` y tiene permisos 600.
-- [ ] Hay respaldos en `~/respaldos/nexcore` y el cron está programado.
+- [ ] Hay respaldos en `~/respaldos/nexcore`, el cron está programado y no existe `~/.my.cnf`.
 - [ ] Los secretos (`JWT_SECRET`, `LICENSE_*`, clave de MySQL) están en tu gestor de contraseñas.
