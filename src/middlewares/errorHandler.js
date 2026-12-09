@@ -2,6 +2,7 @@
 
 const config = require('../config/env');
 const AppError = require('../utils/AppError');
+const logger = require('../utils/logger');
 
 /** Detalle por campo de un error de validación/unicidad de Sequelize. */
 function mapSequelizeItems(err) {
@@ -77,13 +78,12 @@ function errorHandler(err, req, res, next) {
 
   // Error inesperado: se registra completo, pero al cliente no se le
   // revelan detalles internos en producción.
-  if (!config.isTest) {
-    console.error(`[${new Date().toISOString()}] ${req.method} ${req.originalUrl}`, err);
-  }
+  logger.error('Error inesperado', err, { requestId: req.id, method: req.method, path: req.originalUrl.split('?')[0], userId: req.auth?.userId ?? null });
 
+  // El código de referencia permite encontrar el error en los registros (Fase 30).
   const body = {
     success: false,
-    error: { code: 'INTERNAL_ERROR', message: 'Ocurrió un error inesperado' },
+    error: { code: 'INTERNAL_ERROR', message: 'Ocurrió un error inesperado', requestId: req.id },
   };
   if (!config.isProduction) body.error.debug = err.message;
 

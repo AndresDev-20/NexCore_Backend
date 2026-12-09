@@ -14,12 +14,16 @@ const config = require('./config/env');
 const apiRouter = require('./routers');
 const notFound = require('./middlewares/notFound');
 const errorHandler = require('./middlewares/errorHandler');
+const requestContext = require('./middlewares/request-context');
 
 const app = express();
 
 if (config.app.trustProxy > 0) {
   app.set('trust proxy', config.app.trustProxy);
 }
+
+// Identificador por petición y registro HTTP en JSON en producción (Fase 30).
+app.use(requestContext);
 
 // Seguridad: cabeceras HTTP seguras.
 app.use(helmet());
@@ -34,13 +38,13 @@ app.use(
     },
     credentials: true,
     // El navegador solo deja leer el nombre del archivo descargado si se expone (reportes, Fase 27).
-    exposedHeaders: ['Content-Disposition'],
+    exposedHeaders: ['Content-Disposition', 'X-Request-Id'],
   })
 );
 
-// Logs HTTP: compactos en desarrollo, formato estándar en producción, silenciosos en pruebas.
-if (!config.isTest) {
-  app.use(morgan(config.isProduction ? 'combined' : 'dev'));
+// Logs HTTP legibles en desarrollo (en producción los escribe requestContext en JSON; en pruebas, nada).
+if (!config.isTest && !config.isProduction && process.env.LOG_FORMAT !== 'json') {
+  app.use(morgan('dev'));
 }
 
 app.use(express.json({ limit: config.app.bodyLimit }));

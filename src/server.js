@@ -1,83 +1,52 @@
 'use strict';
 
 /**
- * Punto de entrada: verifica MySQL, abre el puerto HTTP y gestiona el
- * apagado ordenado (PM2 y Ctrl+C envían SIGINT/SIGTERM).
+ * Punto de entrada: arranca NexCore (lifecycle.js) y gestiona el apagado
+ * ordenado (PM2 y Ctrl+C envían SIGINT/SIGTERM). Registros: utils/logger.js.
  */
 const config = require('./config/env');
-const app = require('./app');
-const { sequelize } = require('./api/models');
-const { scheduleSessionCleanup } = require('./jobs/session-cleanup.job');
-const { scheduleReminders } = require('./jobs/reminders.job');
-const { scheduleLicenses } = require('./jobs/licenses.job');
-const { scheduleEmail } = require('./jobs/email.job');
-const { scheduleMonitoring } = require('./jobs/monitoring.job');
+const logger = require('./utils/logger');
+const { start } = require('./lifecycle');
 
-let server;
-let stopJobs = () => {};
+const FORCE_EXIT_MS = 10_000;
+let instance = null;
 
-async function start() {
+async function main() {
   try {
-    await sequelize.authenticate();
-    const { database, host, port } = sequelize.config;
-    console.log(`MySQL conectado: ${database} en ${host}:${port}`);
+    instance = await start();
   } catch (err) {
-    console.error(`No se pudo conectar a MySQL: ${err.message}`);
-    console.error('Revisa las variables DB_* del .env y que el servicio MySQL esté activo.');
+    if (err.code === 'EADDRINUSE') logger.error(`El puerto ${config.app.port} ya está en uso. Cambia PORT en el .env.`);
+    else if (err.name?.startsWith('Sequelize')) logger.error(`No se pudo conectar a MySQL: ${err.message}. Revisa las variables DB_* del .env.`);
+    else logger.error('No se pudo iniciar el servidor', err);
     process.exit(1);
   }
-
-  server = app.listen(config.app.port, config.app.host, () => {
-    console.log(
-      `${config.app.name} escuchando en http://${config.app.host ?? 'localhost'}:${config.app.port}${config.app.apiPrefix} [${config.env}]`
-    );
-  });
-
-  // Tareas programadas (en un solo proceso; ver docs/ARCHITECTURE.md).
-  const stopCleanup = scheduleSessionCleanup();
-  const stopReminders = scheduleReminders();
-  const stopLicenses = scheduleLicenses();
-  const stopEmail = scheduleEmail();
-  const stopMonitoring = scheduleMonitoring();
-  stopJobs = () => {
-    stopCleanup();
-    stopReminders();
-    stopLicenses();
-    stopEmail();
-    stopMonitoring();
-  };
-
-  server.on('error', (err) => {
-    if (err.code === 'EADDRINUSE') {
-      console.error(`El puerto ${config.app.port} ya está en uso. Cambia PORT en el .env.`);
-    } else {
-      console.error('Error al iniciar el servidor:', err);
-    }
-    process.exit(1);
-  });
 }
 
 async function shutdown(signal) {
-  console.log(`${signal} recibido. Cerrando el servidor...`);
-  // Si alguna conexión queda colgada, forzar la salida.
-  setTimeout(() => process.exit(1), 10_000).unref();
-
-  stopJobs();
-  if (server) await new Promise((resolve) => server.close(resolve));
-  await sequelize.close();
-  process.exit(0);
+  // Si algo queda colgado, forzar la salida.
+  setTimeout(() => {
+    logger.error(`El apagado tardó más de ${FORCE_EXIT_MS / 1000} s: salida forzada`, { type: 'shutdown' });
+    process.exit(1);
+  }, FORCE_EXIT_MS).unref();
+  try {
+    if (instance) await instance.stop(signal);
+    process.exit(0);
+  } catch (err) {
+    logger.error('Error al cerrar', err, { type: 'shutdown' });
+    process.exit(1);
+  }
 }
 
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 
 process.on('unhandledRejection', (reason) => {
-  console.error('Promesa rechazada sin manejar:', reason);
+  logger.error('Promesa rechazada sin manejar', reason instanceof Error ? reason : { reason: String(reason) });
 });
 
 process.on('uncaughtException', (err) => {
-  console.error('Excepción no capturada. El proceso se detendrá:', err);
+  logger.error('Excepción no capturada: el proceso se detendrá', err);
   process.exit(1);
 });
 
-start();
+main();

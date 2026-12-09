@@ -33,6 +33,8 @@ const { createTestUser, removeTestUsers } = require('./helpers/users');
 /** Rutas sin sesión de usuario, con su motivo. */
 const PUBLIC_ROUTES = {
   'GET /api/v1/health/': 'Estado del servicio (para Nginx/PM2); no expone datos de negocio',
+  'GET /api/v1/health/live': 'Vivo: el proceso responde (sin datos)',
+  'GET /api/v1/health/ready': 'Listo: base de datos y migraciones al día (sin datos de negocio)',
   'POST /api/v1/auth/login': 'Inicio de sesión (límite por IP y bloqueo por intentos)',
   'POST /api/v1/auth/refresh': 'Renueva la sesión con la cookie httpOnly',
   'POST /api/v1/auth/logout': 'Cierra la sesión de la cookie',

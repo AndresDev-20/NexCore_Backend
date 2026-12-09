@@ -265,8 +265,18 @@ git pull --ff-only
 npm ci --omit=dev
 npm run db:migrate
 pm2 reload nexcore-api --update-env
-curl http://127.0.0.1:8082/api/v1/health
+curl http://127.0.0.1:8082/api/v1/health/ready   # 200 = base y migraciones al día; 503 = falta migrar
 ```
+
+**Registros** (Fase 30): en producción cada línea es JSON (`time`, `level`, `msg`, `requestId`…), sin contraseñas, tokens ni cookies. Ejemplos:
+
+```bash
+pm2 logs nexcore-api --lines 100 --nostream
+pm2 logs nexcore-api --lines 2000 --nostream | grep '"level":"error"'
+pm2 logs nexcore-api --lines 5000 --nostream | grep 'ID-QUE-REPORTA-EL-USUARIO'
+```
+
+Cuando alguien reporta «Ocurrió un error inesperado», la respuesta trae `requestId`: búscalo así en los registros. Al arrancar, NexCore avisa si falta `TRUST_PROXY=1` o hay migraciones pendientes, y no arranca si la carpeta de documentos (`STORAGE_DIR`) no se puede escribir. PM2 envía SIGTERM al recargar: las peticiones en curso terminan antes de cerrar.
 
 Las pantallas se actualizan solas en Netlify al subir cambios al repositorio del frontend.
 
