@@ -24,6 +24,7 @@ const agingReports = require('./report-aging.service');
 const profitReports = require('./report-profitability.service');
 const { productivity } = require('./report-productivity.service');
 const { auditLog } = require('./report-audit.service');
+const { personalExpenses } = require('./report-personal.service');
 
 /** El período máximo de un reporte (como el resumen financiero). */
 const MAX_DAYS = 731;
@@ -32,6 +33,7 @@ const REPORTS = [
   financeReports.income,
   financeReports.expenses,
   financeReports.cashflow,
+  personalExpenses,
   agingReports.receivablesAging,
   agingReports.payablesAging,
   profitReports.projectProfitability,

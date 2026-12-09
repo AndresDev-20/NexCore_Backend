@@ -349,6 +349,14 @@ async function reportLookups(companyId, actor) {
       incomeCategories: categories.filter((c) => c.type === 'income').map(category),
       expenseCategories: categories.filter((c) => c.type === 'expense').map(category),
     });
+    // Reporte de gastos personales (Fase 31): sus categorías y las cuentas, solo con finance.personal.
+    if (actor.can('finance.personal')) {
+      const accounts = await FinancialAccount.findAll({ where: tenantWhere(companyId), attributes: ['id', 'name', 'currencyCode', 'isActive'], order: [['name', 'ASC']] });
+      Object.assign(result, {
+        personalCategories: categories.filter((c) => c.type === 'personal').map(category),
+        accounts: accounts.map((a) => ({ id: a.id, name: a.name, currencyCode: a.currencyCode, isActive: a.isActive })),
+      });
+    }
   }
   if (employees) result.employees = employees.map((e) => ({ id: e.id, fullName: e.fullName, isActive: e.status === 'active' }));
   // Auditoría (29.1): los usuarios, para filtrar el reporte por quién hizo la acción.

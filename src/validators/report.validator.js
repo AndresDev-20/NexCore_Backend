@@ -21,6 +21,7 @@ const filterRules = [
   uuid('vendorId'),
   uuid('projectId'),
   uuid('categoryId'),
+  uuid('accountId'),
   uuid('employeeId'),
   uuid('userId'),
   query('groupBy').optional().isString().trim().isLength({ max: 20 }).withMessage('groupBy no es válido'),
@@ -34,4 +35,4 @@ const exportRules = [
   ...filterRules,
 ];
 
-module.exports = { runRules, exportRules, FILTER_FIELDS: ['dateFrom', 'dateTo', 'clientId', 'vendorId', 'projectId', 'categoryId', 'employeeId', 'userId', 'groupBy'] };
+module.exports = { runRules, exportRules, FILTER_FIELDS: ['dateFrom', 'dateTo', 'clientId', 'vendorId', 'projectId', 'categoryId', 'accountId', 'employeeId', 'userId', 'groupBy'] };

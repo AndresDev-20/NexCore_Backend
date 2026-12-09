@@ -610,6 +610,8 @@ describe('Reportes: extremo a extremo por rol', () => {
     income: ['reports.financial'],
     expenses: ['reports.financial'],
     cashflow: ['reports.financial'],
+    // Fase 31: el detalle de los gastos personales es privado.
+    'personal-expenses': ['reports.financial', 'finance.personal'],
     'receivables-aging': ['reports.financial'],
     'payables-aging': ['reports.financial'],
     'project-profitability': ['reports.financial', 'projects.financial'],
