@@ -41,6 +41,7 @@ const integrationsRouter = require('./integrations.router');
 const monitoringRouter = require('./monitoring.router');
 const ownerWithdrawalsRouter = require('./owner-withdrawals.router');
 const projectSalesRouter = require('./project-sales.router');
+const coffeeRouter = require('./coffee.router');
 const licensesRouter = require('./licenses.router');
 const dashboardRouter = require('./dashboard.router');
 const reportsRouter = require('./reports.router');
@@ -82,6 +83,8 @@ router.use('/account-transfers', transfersRouter);
 router.use('/owner-withdrawals', ownerWithdrawalsRouter);
 // Fase 32: ventas de proyectos a varios clientes.
 router.use('/project-sales', projectSalesRouter);
+// Fase 34: NexCoffe, el cultivo de café del dueño.
+router.use('/coffee', coffeeRouter);
 router.use('/finance', financeRouter);
 router.use('/servers', serversRouter);
 router.use('/contracts', contractsRouter);

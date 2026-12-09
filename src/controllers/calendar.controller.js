@@ -8,7 +8,7 @@ const { actorFromRequest } = require('../services/audit.service');
 const { accessFromRequest } = require('../services/project-access.service');
 const { sendSuccess, sendCreated } = require('../utils/response');
 
-const MODULES = { tasks: 'tasks.read', projects: 'projects.read', finance: 'finance.read', contracts: 'contracts.read', infrastructure: 'infrastructure.read', clients: 'clients.read' };
+const MODULES = { tasks: 'tasks.read', projects: 'projects.read', finance: 'finance.read', contracts: 'contracts.read', infrastructure: 'infrastructure.read', clients: 'clients.read', coffee: 'coffee.read' };
 
 /** Actor: auditoría, alcance de proyectos, superadministrador y qué módulos ve. */
 async function actor(req) {

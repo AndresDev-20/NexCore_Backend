@@ -15,7 +15,7 @@
  */
 const { Op, UniqueConstraintError } = require('sequelize');
 const AppError = require('../utils/AppError');
-const { sequelize, AccountTransfer, FinancialAccount, Payment } = require('../api/models');
+const { sequelize, AccountTransfer, CoffeeInvestment, FinancialAccount, OwnerWithdrawal, Payment } = require('../api/models');
 const { tenantWhere, findInCompany } = require('../utils/tenant');
 const { todayIn } = require('../utils/dates');
 const { sameDecimal } = require('../utils/decimal');
@@ -52,7 +52,8 @@ const duplicate = () =>
 
 /**
  * ¿La cuenta ya tiene movimientos? Cuentan los pagos confirmados o anulados
- * (los borradores no mueven dinero) y los traslados, de entrada o de salida.
+ * (los borradores no mueven dinero), los traslados de entrada o de salida, los
+ * retiros del dueño y las inversiones de NexCoffe pagadas desde la cuenta.
  */
 async function hasMovements(companyId, accountId, transaction) {
   const payments = await Payment.count({ where: { companyId, financialAccountId: accountId, status: { [Op.ne]: 'draft' } }, transaction });
@@ -61,7 +62,13 @@ async function hasMovements(companyId, accountId, transaction) {
     where: { companyId, [Op.or]: [{ fromAccountId: accountId }, { toAccountId: accountId }] },
     transaction,
   });
-  return transfers > 0;
+  if (transfers > 0) return true;
+  // Retiros del dueño (Fase 31) e inversiones de NexCoffe (Fase 34) también mueven el saldo.
+  const [withdrawals, coffee] = await Promise.all([
+    OwnerWithdrawal.count({ where: { companyId, financialAccountId: accountId }, transaction }),
+    CoffeeInvestment.count({ where: { companyId, financialAccountId: accountId }, transaction }),
+  ]);
+  return withdrawals + coffee > 0;
 }
 
 async function assertOpeningDate(companyId, date, transaction) {

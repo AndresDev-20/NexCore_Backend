@@ -113,6 +113,8 @@ async function financeIndicators(companyId, day, { withInfrastructure }) {
     paid: pair(now.paid, before.paid),
     // Retiros del dueño (Fase 31): bajan la caja, no la utilidad.
     withdrawals: pair(now.withdrawals, before.withdrawals),
+    // Fase 34: inversión en NexCoffe desde cuentas de NexCore.
+    coffeeInvestments: pair(now.coffeeInvestments, before.coffeeInvestments),
     netCashFlow: pair(now.netCashFlow, before.netCashFlow),
     receivables: now.receivables,
     payables: now.payables,

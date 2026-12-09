@@ -32,8 +32,8 @@ async function balances(req, res) {
 async function movements(req, res) {
   const { id, ...period } = req.validated;
   // El detalle de los retiros del dueño (en qué se gastó) solo con finance.personal (Fase 31).
-  const canSeePersonal = await hasPermission(req, 'finance.personal');
-  return sendSuccess(res, await summaryService.movements(req.auth.companyId, id, period, { canSeePersonal }));
+  const [canSeePersonal, canSeeCoffee] = await Promise.all([hasPermission(req, 'finance.personal'), hasPermission(req, 'coffee.read')]);
+  return sendSuccess(res, await summaryService.movements(req.auth.companyId, id, period, { canSeePersonal, canSeeCoffee }));
 }
 
 async function summary(req, res) {

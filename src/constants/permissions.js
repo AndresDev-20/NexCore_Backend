@@ -90,6 +90,11 @@ const PERMISSIONS = [
   { key: 'reports.financial', module: 'reports', description: 'Ver reportes financieros' },
   { key: 'reports.export', module: 'reports', description: 'Exportar reportes a Excel y PDF' },
   { key: 'audit.read', module: 'audit', description: 'Ver el registro de auditoría' },
+
+  // NexCoffe (Fase 34): el cultivo de café del dueño. Ningún rol base lo trae.
+  { key: 'coffee.read', module: 'coffee', description: 'Ver NexCoffe: lotes, inversiones, plan de labores y su panel' },
+  { key: 'coffee.manage', module: 'coffee', description: 'Crear y modificar lotes y el plan de labores de NexCoffe' },
+  { key: 'coffee.invest', module: 'coffee', description: 'Registrar y anular inversiones de NexCoffe (puede usar cuentas de Nexoon)' },
 ];
 
 const ALL_KEYS = PERMISSIONS.map((p) => p.key);
@@ -111,7 +116,7 @@ const SYSTEM_ROLES = [
     slug: 'admin',
     name: 'Administrador',
     description: 'Administra la operación. No modifica la empresa, los roles ni anula registros financieros.',
-    permissions: exclude('company.update', 'roles.manage', 'finance.void', 'finance.personal'),
+    permissions: exclude('company.update', 'roles.manage', 'finance.void', 'finance.personal', 'coffee.read', 'coffee.manage', 'coffee.invest'),
   },
   {
     slug: 'finance',

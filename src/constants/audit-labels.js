@@ -63,6 +63,9 @@ const ENTITIES = {
   server_monitor: ['Agentes de monitoreo', 'el agente de monitoreo de un servidor'],
   owner_withdrawal: ['Gastos personales', 'un gasto personal'],
   project_sale: ['Ventas de proyectos', 'una venta de proyecto'],
+  coffee_lot: ['NexCoffe: lotes', 'un lote de café'],
+  coffee_investment: ['NexCoffe: inversiones', 'una inversión en el café'],
+  coffee_care_plan: ['NexCoffe: plan de labores', 'una labor del plan'],
 };
 
 const VERBS = {

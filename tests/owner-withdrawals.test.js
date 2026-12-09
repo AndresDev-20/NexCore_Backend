@@ -228,9 +228,10 @@ describe('Dashboard y reportes', () => {
     await api('post', '/owner-withdrawals', 'super').send({ financialAccountId: account.id, categoryId: personal.id, amount: '12345', description: 'Dashboard' });
     const res = await api('get', '/dashboard', 'super');
     assert.equal(res.status, 200);
-    const { withdrawals, netCashFlow, received, paid } = res.body.data.finance;
+    const { withdrawals, coffeeInvestments, netCashFlow, received, paid } = res.body.data.finance;
     assert.ok(Number(withdrawals.current) >= 12345);
-    const expected = Math.round((Number(received.current) - Number(paid.current) - Number(withdrawals.current)) * 100);
+    // Fase 34: la inversión en NexCoffe desde cuentas de NexCore también resta.
+    const expected = Math.round((Number(received.current) - Number(paid.current) - Number(withdrawals.current) - Number(coffeeInvestments.current)) * 100);
     assert.equal(Math.round(Number(netCashFlow.current) * 100), expected);
   });
 

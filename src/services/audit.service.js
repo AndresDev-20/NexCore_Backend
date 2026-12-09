@@ -132,7 +132,13 @@ async function whereOf(companyId, filters) {
  * Registros cuyo contenido completo depende de un permiso (Fase 31): sin él se
  * ve que hubo un cambio, pero todos sus valores quedan ocultos.
  */
-const PRIVATE_ENTITY_TYPES = { owner_withdrawal: 'finance.personal' };
+const PRIVATE_ENTITY_TYPES = {
+  owner_withdrawal: 'finance.personal',
+  // Fase 34: NexCoffe es la inversión personal del dueño.
+  coffee_lot: 'coffee.read',
+  coffee_investment: 'coffee.read',
+  coffee_care_plan: 'coffee.read',
+};
 
 const allKeys = (values) => (values && typeof values === 'object' ? Object.keys(values) : []);
 

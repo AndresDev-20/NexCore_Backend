@@ -272,7 +272,7 @@ async function cashflowByMonth(companyId, filters) {
   let cumulative = '0.00';
   const rows = summary.months.map((m) => {
     cumulative = addDecimal(cumulative, m.netCashFlow);
-    return { id: m.month, group: m.month, received: m.received, paid: m.paid, withdrawals: m.withdrawals, netCashFlow: m.netCashFlow, cumulative };
+    return { id: m.month, group: m.month, received: m.received, paid: m.paid, withdrawals: m.withdrawals, coffeeInvestments: m.coffeeInvestments, netCashFlow: m.netCashFlow, cumulative };
   });
   return {
     columns: [
@@ -280,13 +280,14 @@ async function cashflowByMonth(companyId, filters) {
       { key: 'received', label: 'Recibido de clientes', type: 'money' },
       { key: 'paid', label: 'Pagado a proveedores', type: 'money' },
       { key: 'withdrawals', label: 'Retiros del dueño', type: 'money' },
+      { key: 'coffeeInvestments', label: 'Inversión NexCoffe', type: 'money' },
       { key: 'netCashFlow', label: 'Flujo neto', type: 'money' },
       { key: 'cumulative', label: 'Flujo acumulado', type: 'money' },
     ],
     rows,
-    totals: { group: 'Total', received: summary.received, paid: summary.paid, withdrawals: summary.withdrawals, netCashFlow: summary.netCashFlow, cumulative: summary.netCashFlow },
+    totals: { group: 'Total', received: summary.received, paid: summary.paid, withdrawals: summary.withdrawals, coffeeInvestments: summary.coffeeInvestments, netCashFlow: summary.netCashFlow, cumulative: summary.netCashFlow },
     notes: [
-      'Dinero que entró de clientes y salió a proveedores, por fecha del pago, en moneda base a la tasa de cada pago. Los retiros del dueño (gastos personales) también son salidas de caja, pero no gastos del negocio. Los traslados entre cuentas propias no son flujo.',
+      'Dinero que entró de clientes y salió a proveedores, por fecha del pago, en moneda base a la tasa de cada pago. Los retiros del dueño (gastos personales) y la inversión en NexCoffe pagada desde cuentas de NexCore también son salidas de caja, pero no gastos del negocio. Los traslados entre cuentas propias no son flujo.',
       'El flujo no es la utilidad: una factura emitida no es dinero recibido.',
     ],
   };
@@ -311,6 +312,12 @@ async function cashflowByAccount(companyId, filters) {
            SELECT to_account_id, amount_to FROM account_transfers WHERE company_id = :companyId AND transfer_date BETWEEN :dateFrom AND :dateTo
            UNION ALL
            SELECT from_account_id, -amount_from FROM account_transfers WHERE company_id = :companyId AND transfer_date BETWEEN :dateFrom AND :dateTo
+           UNION ALL
+           SELECT financial_account_id, CASE WHEN kind = 'withdrawal' THEN -amount ELSE amount END FROM owner_withdrawals
+            WHERE company_id = :companyId AND withdrawal_date BETWEEN :dateFrom AND :dateTo
+           UNION ALL
+           SELECT financial_account_id, CASE WHEN kind = 'investment' THEN -amount ELSE amount END FROM coffee_investments
+            WHERE company_id = :companyId AND financial_account_id IS NOT NULL AND investment_date BETWEEN :dateFrom AND :dateTo
          ) m
         GROUP BY account_id`,
       replacements

@@ -13,6 +13,7 @@
  *   contracts   fin y fecha de aviso de contratos activos o suspendidos (contracts.read)
  *   renewals    renovaciones de servidores, dominios y servicios activos (infrastructure.read)
  *   activities  seguimientos del CRM pendientes (clients.read)
+ *   coffee      próximas labores del plan de NexCoffe (coffee.read, Fase 34)
  * `mine` deja solo lo propio: mis eventos (creados o invitado), mis tareas y
  * mis seguimientos. Los importes llegan como texto decimal.
  */
@@ -31,8 +32,8 @@ const { myEmployeeId } = require('./task.service');
 const currencyService = require('./currency.service');
 const events = require('./calendar-event.service');
 
-const SOURCES = ['events', 'tasks', 'milestones', 'receivables', 'payables', 'contracts', 'renewals', 'activities'];
-const PERMISSION = { events: null, tasks: 'tasks', milestones: 'projects', receivables: 'finance', payables: 'finance', contracts: 'contracts', renewals: 'infrastructure', activities: 'clients' };
+const SOURCES = ['events', 'tasks', 'milestones', 'receivables', 'payables', 'contracts', 'renewals', 'activities', 'coffee'];
+const PERMISSION = { events: null, tasks: 'tasks', milestones: 'projects', receivables: 'finance', payables: 'finance', contracts: 'contracts', renewals: 'infrastructure', activities: 'clients', coffee: 'coffee' };
 const MINE_SOURCES = new Set(['events', 'tasks', 'activities']);
 const MAX_DAYS = 93;
 
@@ -152,6 +153,19 @@ const loaders = {
         })
       )
       .filter((i) => i.date >= from && i.date <= to);
+  },
+
+  /** Próxima fecha de cada labor activa del plan de NexCoffe (las vencidas, en su fecha). */
+  async coffee(companyId, { from, to }) {
+    const { ACTIVITY_LABELS } = require('../constants/coffee');
+    const plans = await require('./coffee-care-plan.service').list(companyId);
+    return plans
+      .filter((p) => p.nextDue && p.nextDue >= from && p.nextDue <= to)
+      .map((p) =>
+        item('coffee', p.id, `${ACTIVITY_LABELS[p.activityType]} · ${p.lot?.name ?? 'Toda la finca'}`, p.nextDue, {
+          meta: { activityType: p.activityType, lot: p.lot?.name ?? null, lastDone: p.lastDone, dueStatus: p.dueStatus },
+        })
+      );
   },
 };
 
