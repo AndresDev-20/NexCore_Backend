@@ -29,6 +29,13 @@ const VERSION_ENVIRONMENTS = ['production', 'staging', 'development'];
 /** Nombre del consecutivo en company_sequences. */
 const PROJECT_SEQUENCE = 'project';
 
+/** Ventas de proyectos (Fase 32): en curso → entregada; cualquiera no final → cancelada. */
+const SALE_STATUSES = ['in_progress', 'delivered', 'cancelled'];
+const SALE_SEQUENCE = 'project_sale';
+const SALE_PREFIX = 'VEN-';
+/** Máximo de cuotas en un plan de pagos. */
+const MAX_INSTALLMENTS = 60;
+
 module.exports = {
   PROJECT_CATEGORIES,
   PROJECT_STATUSES,
@@ -38,4 +45,8 @@ module.exports = {
   MILESTONE_STATUSES,
   VERSION_ENVIRONMENTS,
   PROJECT_SEQUENCE,
+  SALE_STATUSES,
+  SALE_SEQUENCE,
+  SALE_PREFIX,
+  MAX_INSTALLMENTS,
 };

@@ -15,6 +15,7 @@ const {
 } = require('../src/api/models');
 const { todayIn } = require('../src/utils/dates');
 const { createTestUser, removeTestUsers } = require('./helpers/users');
+const { sellProject, removeSales } = require('./helpers/sales');
 
 const trackedUsers = [];
 const customRoleIds = [];
@@ -54,6 +55,7 @@ after(async () => {
   const companyIds = [nexoon.id, ...otherCompanies.map((c) => c.id)];
   await ProjectMember.destroy({ where: { companyId: companyIds } });
   await ProjectStatusHistory.destroy({ where: { companyId: companyIds } });
+  await removeSales({ companyId: companyIds });
   await Project.destroy({ where: { companyId: companyIds } });
   await CompanySequence.destroy({ where: { companyId: companyIds } });
   await Opportunity.destroy({ where: { companyId: companyIds } });
@@ -80,12 +82,6 @@ async function newClient(extra = {}) {
 async function newEmployee(extra = {}) {
   return Employee.create({
     companyId: nexoon.id, fullName: `Colaborador ${randomUUID().slice(0, 4)}`, position: 'PM', employmentType: 'employee', hireDate: '2026-01-01', ...extra,
-  });
-}
-
-async function wonOpportunity(clientId) {
-  return Opportunity.create({
-    companyId: nexoon.id, clientId, title: 'Negocio ganado', stage: 'won', estimatedAmount: '1000', currencyCode: 'COP', probability: 100, closedAt: today,
   });
 }
 
@@ -154,44 +150,29 @@ describe('Tarea 11.1 — crear proyectos y su código', () => {
   });
 });
 
-describe('Tarea 11.1 — cliente, oportunidad y responsable', () => {
-  it('sin cliente (producto propio) y con cliente de la empresa', async () => {
+describe('Tarea 11.1 / Fase 32 — compradores y responsable', () => {
+  it('el proyecto no tiene un cliente: sus compradores salen de las ventas', async () => {
     const own = await api('post', '/projects').send(base({ category: 'own_product', name: 'NexChat' }));
     assert.equal(own.status, 201);
-    assert.equal(own.body.data.client, null);
+    assert.deepEqual(own.body.data.clients, []);
+    assert.equal('client' in own.body.data, false);
 
+    // clientId y opportunityId ya no se reciben (son de cada venta).
     const client = await newClient();
-    const withClient = await api('post', '/projects').send(base({ clientId: client.id }));
-    assert.equal(withClient.body.data.client.name, client.name);
-  });
+    const ignored = await api('post', '/projects').send(base({ clientId: client.id }));
+    assert.equal(ignored.status, 201);
+    assert.deepEqual(ignored.body.data.clients, []);
 
-  it('la oportunidad debe estar ganada; si no se indica cliente se toma el de la oportunidad', async () => {
-    const client = await newClient();
-    const won = await wonOpportunity(client.id);
-    const res = await api('post', '/projects').send(base({ opportunityId: won.id }));
-    assert.equal(res.status, 201);
-    assert.equal(res.body.data.client.id, client.id);
-    assert.equal(res.body.data.opportunity.title, 'Negocio ganado');
-
-    const open = await Opportunity.create({ companyId: nexoon.id, clientId: client.id, title: 'Abierta', currencyCode: 'COP', probability: 10 });
-    const notWon = await api('post', '/projects').send(base({ opportunityId: open.id }));
-    assert.equal(notWon.status, 422);
-    assert.equal(notWon.body.error.details[0].field, 'opportunityId');
-
+    const project = await Project.findByPk(own.body.data.id);
+    await sellProject(project, client.id);
     const other = await newClient();
-    const mismatch = await api('post', '/projects').send(base({ clientId: other.id, opportunityId: won.id }));
-    assert.equal(mismatch.status, 422);
+    await sellProject(project, other.id);
+    await sellProject(project, (await newClient()).id, { status: 'cancelled' });
+    const detail = (await api('get', `/projects/${project.id}`)).body.data;
+    assert.deepEqual(detail.clients.map((c) => c.id).sort(), [client.id, other.id].sort(), 'sin la venta cancelada');
   });
 
-  it('cliente archivado o de otra empresa, y responsable inactivo, se rechazan', async () => {
-    const archived = await newClient({ archivedAt: new Date() });
-    assert.equal((await api('post', '/projects').send(base({ clientId: archived.id }))).status, 422);
-
-    const company = await Company.create({ name: 'Ajena', slug: `ajena-${randomUUID().slice(0, 8)}` });
-    otherCompanies.push(company);
-    const foreign = await Client.create({ companyId: company.id, type: 'company', name: 'Ajeno' });
-    assert.equal((await api('post', '/projects').send(base({ clientId: foreign.id }))).status, 422);
-
+  it('responsable inactivo se rechaza', async () => {
     const inactive = await newEmployee({ status: 'inactive', endDate: '2026-06-01' });
     const res = await api('post', '/projects').send(base({ managerEmployeeId: inactive.id }));
     assert.equal(res.status, 422);
@@ -200,18 +181,6 @@ describe('Tarea 11.1 — cliente, oportunidad y responsable', () => {
     const manager = await newEmployee();
     const ok = await api('post', '/projects').send(base({ managerEmployeeId: manager.id }));
     assert.equal(ok.body.data.manager.fullName, manager.fullName);
-  });
-
-  it('cambiar el cliente desvincula la oportunidad de otro cliente', async () => {
-    const client = await newClient();
-    const won = await wonOpportunity(client.id);
-    const project = (await api('post', '/projects').send(base({ opportunityId: won.id }))).body.data;
-
-    const other = await newClient();
-    const res = await api('patch', `/projects/${project.id}`).send({ clientId: other.id });
-    assert.equal(res.status, 200);
-    assert.equal(res.body.data.client.id, other.id);
-    assert.equal(res.body.data.opportunity, null);
   });
 });
 
@@ -293,7 +262,8 @@ describe('Tarea 11.1 — archivar, listado, permisos y aislamiento', () => {
   it('filtra por estado, grupo, cliente, responsable y busca por código', async () => {
     const client = await newClient();
     const manager = await newEmployee();
-    const project = (await api('post', '/projects').send(base({ clientId: client.id, managerEmployeeId: manager.id, status: 'testing' }))).body.data;
+    const project = (await api('post', '/projects').send(base({ managerEmployeeId: manager.id, status: 'testing' }))).body.data;
+    await sellProject(await Project.findByPk(project.id), client.id);
 
     assert.deepEqual((await api('get', `/projects?clientId=${client.id}`)).body.data.map((p) => p.id), [project.id]);
     assert.deepEqual((await api('get', `/projects?managerId=${manager.id}&group=active`)).body.data.map((p) => p.id), [project.id]);

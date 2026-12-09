@@ -128,17 +128,29 @@ async function whereOf(companyId, filters) {
   return where;
 }
 
-const shapeRow = (hiddenFields) => (row) => ({
-  id: row.id,
-  action: row.action,
-  entityType: row.entityType,
-  entityId: row.entityId,
-  oldValues: maskValues(row.oldValues, hiddenFields),
-  newValues: maskValues(row.newValues, hiddenFields),
-  user: row.user ? { id: row.user.id, fullName: row.user.fullName, username: row.user.username } : null,
-  ip: row.ip,
-  createdAt: row.createdAt,
-});
+/**
+ * Registros cuyo contenido completo depende de un permiso (Fase 31): sin él se
+ * ve que hubo un cambio, pero todos sus valores quedan ocultos.
+ */
+const PRIVATE_ENTITY_TYPES = { owner_withdrawal: 'finance.personal' };
+
+const allKeys = (values) => (values && typeof values === 'object' ? Object.keys(values) : []);
+
+const shapeRow = (hiddenFields, canSee = () => true) => (row) => {
+  const privatePermission = PRIVATE_ENTITY_TYPES[row.entityType];
+  const hidden = privatePermission && !canSee(privatePermission) ? [...new Set([...allKeys(row.oldValues), ...allKeys(row.newValues)])] : hiddenFields;
+  return {
+    id: row.id,
+    action: row.action,
+    entityType: row.entityType,
+    entityId: row.entityId,
+    oldValues: maskValues(row.oldValues, hidden),
+    newValues: maskValues(row.newValues, hidden),
+    user: row.user ? { id: row.user.id, fullName: row.user.fullName, username: row.user.username } : null,
+    ip: row.ip,
+    createdAt: row.createdAt,
+  };
+};
 
 const hiddenFieldsFor = (canSee) =>
   Object.entries(PERMISSION_GATED_FIELDS)
@@ -158,7 +170,7 @@ async function list(companyId, filters = {}, { canSee = () => true } = {}) {
     offset,
   });
 
-  return { rows: rows.map(shapeRow(hiddenFields)), meta: buildPaginationMeta({ total: count, page, limit }) };
+  return { rows: rows.map(shapeRow(hiddenFields, canSee)), meta: buildPaginationMeta({ total: count, page, limit }) };
 }
 
 /** Cuántos cambios de un registro se devuelven en su historial (los más recientes). */
@@ -180,8 +192,8 @@ async function history(companyId, entityType, entityId, { canSee = () => true } 
     entityType,
     entityId: String(entityId),
     truncated: rows.length > HISTORY_LIMIT,
-    rows: rows.slice(0, HISTORY_LIMIT).map(shapeRow(hiddenFieldsFor(canSee))),
+    rows: rows.slice(0, HISTORY_LIMIT).map(shapeRow(hiddenFieldsFor(canSee), canSee)),
   };
 }
 
-module.exports = { record, diffValues, actorFromRequest, list, history, whereOf, SENSITIVE_FIELDS, HIDDEN_VALUE, HISTORY_LIMIT };
+module.exports = { record, diffValues, actorFromRequest, list, history, whereOf, SENSITIVE_FIELDS, HIDDEN_VALUE, HISTORY_LIMIT, PRIVATE_ENTITY_TYPES };

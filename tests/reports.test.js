@@ -17,6 +17,7 @@ const { addDecimal, subtractDecimal } = require('../src/utils/decimal');
 const { todayIn, addDays, startOfDayIn } = require('../src/utils/dates');
 const { defaultFrom } = require('../src/services/report.service');
 const { createTestUser, removeTestUsers } = require('./helpers/users');
+const { sellProject, removeSales } = require('./helpers/sales');
 const ExcelJS = require('exceljs');
 const { LIMITS: exportLimits } = require('../src/services/report-export.service');
 
@@ -60,9 +61,11 @@ async function newVendor() {
   return vendor;
 }
 
-async function newProject() {
+/** Fase 32: con `buyerId`, ese cliente compró el proyecto (se registra la venta). */
+async function newProject(buyerId) {
   const project = await Project.create({ companyId: nexoon.id, code: `R-${unique()}`, name: 'Proyecto reportes', category: 'other', currencyCode: 'COP' });
   created.projects.push(project.id);
+  if (buyerId) await sellProject(project, buyerId);
   return project;
 }
 
@@ -124,6 +127,7 @@ after(async () => {
   await Server.destroy({ where: { id: created.servers } });
   await Employee.destroy({ where: { id: created.employees } });
   await FinancialAccount.destroy({ where: { id: created.accounts } });
+  await removeSales({ projectId: created.projects });
   await Project.destroy({ where: { id: created.projects } });
   await Client.destroy({ where: { id: created.clients }, force: true });
   await Vendor.destroy({ where: { id: created.vendors }, force: true });
@@ -210,7 +214,7 @@ describe('Reportes: ingresos y gastos', () => {
 
   it('filtros por cliente, proyecto y categoría (con subcategorías); con proyecto cuenta solo lo aplicado; anular un pago lo descuenta', async () => {
     const client = await newClient();
-    const project = await newProject();
+    const project = await newProject(client.id);
     const child = await Category.create({ companyId: nexoon.id, type: 'income', parentId: income.id, name: `Sub ${unique()}` });
     created.categories.push(child.id);
     const withProject = await issued('receivables', { clientId: client.id, projectId: project.id, categoryId: child.id, subtotal: '1000000', taxAmount: '190000' });
@@ -354,19 +358,23 @@ describe('Reportes: rentabilidad, infraestructura y recurrentes', () => {
   async function profitFixture() {
     const client = await newClient();
     const vendor = await newVendor();
-    const project = await Project.create({ companyId: nexoon.id, code: `R-${unique()}`, name: 'Rentable', category: 'other', currencyCode: 'COP', clientId: client.id });
+    const project = await Project.create({ companyId: nexoon.id, code: `R-${unique()}`, name: 'Rentable', category: 'other', currencyCode: 'COP' });
     created.projects.push(project.id);
+    await sellProject(project, client.id);
     const server = await Server.create({ companyId: nexoon.id, name: `VPS ${unique()}`, kind: 'vps' });
     created.servers.push(server.id);
     await ServerProject.create({ companyId: nexoon.id, serverId: server.id, projectId: project.id, allocationPct: '50.00', validFrom: addDays(today, -60) });
     const employee = await Employee.create({ companyId: nexoon.id, fullName: `Colaborador ${unique()}`, position: 'Dev', employmentType: 'employee', hireDate: '2025-01-01' });
     created.employees.push(employee.id);
 
-    await issued('receivables', { clientId: client.id, projectId: project.id, categoryId: income.id, subtotal: '1000000', taxAmount: '190000' });
-    await issued('receivables', { clientId: client.id, categoryId: income.id, subtotal: '200000', taxAmount: '0' }); // sin proyecto
-    await issued('receivables', { clientId: client.id, projectId: project.id, categoryId: income.id, subtotal: '300000', taxAmount: '0', issueDate: addDays(today, -400), dueDate: addDays(today, -390) });
-    await issued('payables', { vendorId: vendor.id, projectId: project.id, categoryId: expense.id, subtotal: '150000', taxAmount: '0', dueDate: addDays(today, 5) });
-    await issued('payables', { vendorId: vendor.id, serverId: server.id, categoryId: expense.id, subtotal: '200000', taxAmount: '0', dueDate: addDays(today, 5) });
+    const withProject = await issued('receivables', { clientId: client.id, projectId: project.id, categoryId: income.id, subtotal: '1000000', taxAmount: '190000' });
+    const general = await issued('receivables', { clientId: client.id, categoryId: income.id, subtotal: '200000', taxAmount: '0' }); // sin proyecto
+    await issued('receivables', { clientId: client.id, projectId: project.id, categoryId: income.id, subtotal: '300000', taxAmount: '0', issueDate: addDays(today, -400), dueDate: addDays(today, -390) }); // vieja y sin pagar
+    const direct = await issued('payables', { vendorId: vendor.id, projectId: project.id, categoryId: expense.id, subtotal: '150000', taxAmount: '0', dueDate: addDays(today, 5) });
+    const hosting = await issued('payables', { vendorId: vendor.id, serverId: server.id, categoryId: expense.id, subtotal: '200000', taxAmount: '0', dueDate: addDays(today, 5) });
+    // Fase 32: la utilidad cuenta lo cobrado y lo pagado (hoy).
+    await confirmedPayment({ direction: 'incoming', clientId: client.id, amount: '1390000', allocations: [{ documentId: withProject.id, amount: '1190000' }, { documentId: general.id, amount: '200000' }] });
+    await confirmedPayment({ direction: 'outgoing', vendorId: vendor.id, amount: '350000', allocations: [{ documentId: direct.id, amount: '150000' }, { documentId: hosting.id, amount: '200000' }] });
     await TimeEntry.create({ companyId: nexoon.id, employeeId: employee.id, projectId: project.id, workDate: today, minutes: 120, billable: true, hourlyCost: '50000', costAmount: '100000' });
     return { client, project, server };
   }
@@ -384,24 +392,28 @@ describe('Reportes: rentabilidad, infraestructura y recurrentes', () => {
     const { project } = await profitFixture();
     const card = (await api('get', `/finance/projects/${project.id}/summary`)).body.data;
     const all = (await report('project-profitability', `?projectId=${project.id}&dateFrom=${addDays(today, -700)}`)).rows[0];
-    assert.deepEqual([all.invoiced, all.totalCosts, all.margin, all.marginRatio], [card.invoiced.subtotal, card.totalCosts, card.margin, card.marginRatio]);
+    assert.deepEqual(
+      [all.invoiced, all.collected, all.totalCosts, all.margin, all.marginRatio],
+      [card.invoiced.subtotal, card.collected, card.totalCosts, card.margin, card.marginRatio]
+    );
 
     const recent = await report('project-profitability', `?projectId=${project.id}&dateFrom=${addDays(today, -30)}`);
     const row = recent.rows[0];
     assert.deepEqual(
-      [row.invoiced, row.direct, row.servers, row.labor, row.totalCosts, row.margin, row.marginRatio],
-      ['1000000.00', '150000.00', '100000.00', '100000.00', '350000.00', '650000.00', '0.6500']
+      [row.invoiced, row.collected, row.direct, row.servers, row.labor, row.totalCosts, row.margin, row.marginRatio],
+      ['1000000.00', '1000000.00', '150000.00', '100000.00', '100000.00', '350000.00', '650000.00', '0.6500']
     );
     assert.equal(row.status, 'Idea');
     assert.equal(recent.columns.find((c) => c.key === 'marginRatio').type, 'percent');
     assert.equal(recent.totals.marginRatio, '0.6500', 'el margen total se recalcula sobre los totales');
   });
 
-  it('por cliente: todo lo facturado al cliente frente a los costos de sus proyectos; cuadra con los otros reportes', async () => {
+  it('por cliente: lo cobrado al cliente frente a los costos de sus proyectos; cuadra con los otros reportes', async () => {
     const { client } = await profitFixture();
     const query = `?dateFrom=${addDays(today, -30)}`;
     const mine = (await report('client-profitability', `${query}&clientId=${client.id}`)).rows[0];
-    assert.deepEqual([mine.projects, mine.invoiced, mine.totalCosts, mine.margin], [1, '1200000.00', '350000.00', '850000.00']);
+    // Cobrado sin IVA: 1.190.000 × 1.000.000/1.190.000 + 200.000.
+    assert.deepEqual([mine.projects, mine.invoiced, mine.collected, mine.totalCosts, mine.margin], [1, '1200000.00', '1200000.00', '350000.00', '850000.00']);
 
     const [byClient, byProject, incomeReport] = await Promise.all([
       report('client-profitability', query),
@@ -410,6 +422,7 @@ describe('Reportes: rentabilidad, infraestructura y recurrentes', () => {
     ]);
     assert.equal(byClient.totals.totalCosts, byProject.totals.totalCosts, 'los costos de todos los proyectos, sin repetir');
     assert.equal(byClient.totals.invoiced, incomeReport.totals.amount, 'lo facturado es el de ingresos');
+    assert.equal(byClient.totals.collected, (await summaryOf(addDays(today, -30), today)).collected, 'lo cobrado es el del resumen');
   });
 
   it('infraestructura: por servidor igual al resumen de costos; por proyecto reparte el mismo total', async () => {

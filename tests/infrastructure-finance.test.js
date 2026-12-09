@@ -14,6 +14,9 @@ const {
   Receivable, AuditLog,
 } = require('../src/api/models');
 const { createTestUser, removeTestUsers } = require('./helpers/users');
+const { sellProject, removeSales } = require('./helpers/sales');
+const { payInFull, removePayments } = require('./helpers/payments');
+const { Op } = require('sequelize');
 
 const trackedUsers = [];
 const tokens = {};
@@ -38,12 +41,14 @@ before(async () => {
 
 after(async () => {
   const companyId = nexoon.id;
+  await removePayments();
   await Payable.destroy({ where: { companyId } });
   await Receivable.destroy({ where: { companyId } });
   await InfrastructureService.destroy({ where: { companyId } });
   await Domain.destroy({ where: { companyId } });
   await ServerProject.destroy({ where: { companyId } });
   await Server.destroy({ where: { companyId } });
+  await removeSales({ companyId });
   await Project.destroy({ where: { companyId } });
   await Client.destroy({ where: { companyId }, force: true });
   await Vendor.destroy({ where: { companyId } });
@@ -70,6 +75,7 @@ describe('Infraestructura en Finanzas', () => {
   let vendor;
   let server;
   let projectA;
+  let buyerA;
   let projectB;
   let baseline;
 
@@ -77,7 +83,9 @@ describe('Infraestructura en Finanzas', () => {
     baseline = await ok(await api('get', '/infrastructure/costs?dateFrom=2026-01-01&dateTo=2026-12-31'));
     vendor = await Vendor.create({ companyId: nexoon.id, name: `Hostinger ${unique()}` });
     const client = await Client.create({ companyId: nexoon.id, type: 'company', name: `Cliente ${unique()}`, status: 'client' });
-    projectA = await Project.create({ companyId: nexoon.id, code: `A-${unique()}`, name: 'Proyecto A', category: 'other', currencyCode: 'COP', clientId: client.id });
+    projectA = await Project.create({ companyId: nexoon.id, code: `A-${unique()}`, name: 'Proyecto A', category: 'other', currencyCode: 'COP' });
+    await sellProject(projectA, client.id);
+    buyerA = client.id;
     projectB = await Project.create({ companyId: nexoon.id, code: `B-${unique()}`, name: 'Proyecto B', category: 'other', currencyCode: 'COP' });
     server = await ok(
       await api('post', '/servers').send({
@@ -121,7 +129,7 @@ describe('Infraestructura en Finanzas', () => {
     await issuedPayable({ vendorId: vendor.id, projectId: projectA.id, issueDate: '2026-04-01', subtotal: '50000' });
     await ok(
       await api('post', '/receivables').send({
-        clientId: projectA.clientId, projectId: projectA.id, categoryId: income.id, concept: 'Desarrollo', subtotal: '500000', taxAmount: '0', issueDate: '2026-04-01', issue: true,
+        clientId: buyerA, projectId: projectA.id, categoryId: income.id, concept: 'Desarrollo', subtotal: '500000', taxAmount: '0', issueDate: '2026-04-01', issue: true,
       }),
       201
     );
@@ -131,17 +139,33 @@ describe('Infraestructura en Finanzas', () => {
     assert.equal(a.costs.subtotal, '50000.00');
     assert.equal(a.serverCosts.subtotal, '160000.00');
     assert.deepEqual(a.serverCosts.servers, [{ id: server.id, name: server.name, documents: 2, subtotal: '160000.00' }]);
-    assert.equal(a.totalCosts, '210000.00');
-    assert.equal(a.margin, '290000.00');
-    assert.equal(a.marginRatio, '0.5800');
+    // Fase 32: sin pagos todavía, la utilidad es 0 (lo causado queda como referencia).
+    assert.equal(a.totalCosts, '0.00');
+    assert.equal(a.margin, '0.00');
+
+    // Se paga todo: lo cobrado y lo pagado forman la utilidad (el servidor, con el reparto de la fecha de cada factura).
+    const pending = [
+      ...(await Payable.findAll({ where: { companyId: nexoon.id, status: 'issued', [Op.or]: [{ serverId: server.id }, { projectId: projectA.id }] } })),
+      ...(await Receivable.findAll({ where: { companyId: nexoon.id, status: 'issued', projectId: projectA.id } })),
+    ];
+    for (const doc of pending) await payInFull(doc, '2026-11-20');
+    const paidA = await ok(await api('get', `/finance/projects/${projectA.id}/summary`));
+    assert.equal(paidA.collected, '500000.00');
+    assert.deepEqual(paidA.paidCosts, { direct: '50000.00', servers: '160000.00' });
+    assert.equal(paidA.totalCosts, '210000.00');
+    assert.equal(paidA.margin, '290000.00');
+    assert.equal(paidA.marginRatio, '0.5800');
 
     const b = await ok(await api('get', `/finance/projects/${projectB.id}/summary`));
     assert.equal(b.serverCosts.subtotal, '130000.00');
+    assert.equal(b.paidCosts.servers, '130000.00');
     assert.equal(b.margin, '-130000.00');
 
     // Cambiar el reparto desde hoy no reescribe las facturas pasadas.
     await ok(await api('put', `/servers/${server.id}/allocations`).send({ effectiveFrom: '2026-11-01', allocations: [{ projectId: projectB.id, allocationPct: '100' }] }));
-    assert.equal((await ok(await api('get', `/finance/projects/${projectA.id}/summary`))).serverCosts.subtotal, '160000.00');
+    const later = await ok(await api('get', `/finance/projects/${projectA.id}/summary`));
+    assert.equal(later.serverCosts.subtotal, '160000.00');
+    assert.equal(later.paidCosts.servers, '160000.00');
   });
 
   it('el resumen de costos compara lo real (con lo asignado y lo general) con lo contratado', async () => {

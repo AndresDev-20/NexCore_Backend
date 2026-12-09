@@ -16,6 +16,9 @@ const DOCUMENT_STATUSES = ['draft', 'issued', 'partially_paid', 'paid', 'void'];
 /** Con saldo pendiente (pueden recibir pagos y vencerse). */
 const OPEN_DOCUMENT_STATUSES = ['issued', 'partially_paid'];
 
+/** Causados: cuentan como ingreso o gasto del período (sin borradores ni anulados). */
+const INCURRED_DOCUMENT_STATUSES = ['issued', 'partially_paid', 'paid'];
+
 /** Nombres de los consecutivos en company_sequences. */
 const RECEIVABLE_SEQUENCE = 'receivable';
 const PAYABLE_SEQUENCE = 'payable';
@@ -52,6 +55,7 @@ module.exports = {
   ACCOUNT_TYPES,
   DOCUMENT_STATUSES,
   OPEN_DOCUMENT_STATUSES,
+  INCURRED_DOCUMENT_STATUSES,
   RECEIVABLE_SEQUENCE,
   PAYABLE_SEQUENCE,
 };

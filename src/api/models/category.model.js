@@ -7,7 +7,7 @@ module.exports = (sequelize, DataTypes) => {
     {
       id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
       companyId: { type: DataTypes.UUID, allowNull: false, field: 'company_id' },
-      type: { type: DataTypes.ENUM('income', 'expense'), allowNull: false },
+      type: { type: DataTypes.ENUM('income', 'expense', 'personal'), allowNull: false },
       parentId: { type: DataTypes.UUID, field: 'parent_id' },
       name: {
         type: DataTypes.STRING(80),

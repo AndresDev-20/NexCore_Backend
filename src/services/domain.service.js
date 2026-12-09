@@ -74,7 +74,7 @@ const normalize = (data) => {
   return values;
 };
 
-/** Valida lo que cambió y, si el proyecto tiene cliente, lo usa como cliente del dominio. */
+/** Valida lo que cambió y, si el proyecto tiene un solo comprador, lo usa como cliente del dominio. */
 async function assertRelations(companyId, values, changed, transaction) {
   if (changed.has('registrarVendorId')) await loadRelation('vendor', companyId, 'registrarVendorId', values.registrarVendorId, transaction);
   if (changed.has('serverId')) await loadRelation('server', companyId, 'serverId', values.serverId, transaction);
@@ -83,9 +83,14 @@ async function assertRelations(companyId, values, changed, transaction) {
     const project = changed.has('projectId')
       ? await loadRelation('project', companyId, 'projectId', values.projectId, transaction)
       : values.projectId && (await Project.findOne({ where: tenantWhere(companyId, { id: values.projectId }), transaction }));
-    if (project?.clientId) {
-      if (!values.clientId) values.clientId = project.clientId;
-      else if (values.clientId !== project.clientId) throw invalid('clientId', 'El cliente no coincide con el cliente del proyecto');
+    // Fase 32: un proyecto tiene varios compradores. Si solo tiene uno, es el
+    // cliente del dominio por defecto; si se indica el cliente, debe haberlo comprado.
+    if (project) {
+      const buyers = (await require('./project-buyers.service').buyersByProject(companyId, [project.id], { transaction })).get(project.id) ?? [];
+      if (!values.clientId && buyers.length === 1) values.clientId = buyers[0].id;
+      else if (values.clientId && buyers.length > 0 && !buyers.some((b) => b.id === values.clientId)) {
+        throw invalid('clientId', 'Ese cliente no ha comprado el proyecto');
+      }
     }
   }
   await assertPrice(companyId, values, changed, transaction);

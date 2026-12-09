@@ -22,6 +22,7 @@ const { addDays } = require('../src/utils/dates');
 const { today } = require('../src/services/finance-document.helpers');
 const integration = require('../src/services/integration.service');
 const { createTestUser, removeTestUsers } = require('./helpers/users');
+const { payInFull, removePayments } = require('./helpers/payments');
 
 const trackedUsers = [];
 const tokens = {};
@@ -79,6 +80,7 @@ before(async () => {
 
 after(async () => {
   await ProjectMilestone.destroy({ where: { id: created.milestones } });
+  await removePayments();
   await Payable.destroy({ where: { id: created.payables } });
   await Receivable.destroy({ where: { id: created.receivables } });
   await Vendor.destroy({ where: { id: created.vendors }, force: true });
@@ -298,12 +300,23 @@ describe('Dashboard: indicadores financieros', () => {
     assert.equal(delta((f) => f.operatingCosts.general), '50000.00');
     assert.equal(delta((f) => f.operatingCosts.total), '150000.00');
     assert.equal(delta((f) => f.invoiced.previous), '200000.00');
-    assert.equal(delta((f) => f.profit.previous), '200000.00');
-    assert.equal(delta((f) => f.profit.current), '-150000.00');
-    // Margen = utilidad / facturado, o null si no se facturó.
+    // Fase 32: lo facturado o causado sin pagar no mueve la utilidad.
+    assert.equal(delta((f) => f.profit.previous), '0.00');
+    assert.equal(delta((f) => f.profit.current), '0.00');
+
+    // El cliente paga la cuenta del mes anterior ese día y Nexoon paga hoy la del proyecto.
+    await payInFull(receivable, previousDay);
+    await payInFull(payables[0], day);
+    const paid = (await dashboard('admin')).finance;
+    const paidDelta = (path) => subtractDecimal(path(paid), path(before));
+    assert.equal(paidDelta((f) => f.collected.previous), '200000.00'); // sin IVA
+    assert.equal(paidDelta((f) => f.profit.previous), '200000.00');
+    assert.equal(paidDelta((f) => f.spent.current), '100000.00'); // sin IVA
+    assert.equal(paidDelta((f) => f.profit.current), '-100000.00');
+    // Margen = utilidad / lo cobrado, o null si no se cobró nada.
     for (const key of ['current', 'previous']) {
-      const expected = compareDecimal(after.invoiced[key], '0') > 0 ? divideDecimal(after.profit[key], after.invoiced[key], { resultScale: 4 }) : null;
-      assert.equal(after.margin[key], expected, key);
+      const expected = compareDecimal(paid.collected[key], '0') > 0 ? divideDecimal(paid.profit[key], paid.collected[key], { resultScale: 4 }) : null;
+      assert.equal(paid.margin[key], expected, key);
     }
   });
 });
@@ -391,6 +404,9 @@ describe('Dashboard: tendencias', () => {
       { ...doc, code: `P${unique()}`, vendorId: vendor.id, categoryId: expenseCategory.id, projectId: loser.id, subtotal: '80000000.00', total: '80000000.00', totalBase: '80000000.00' },
     ]);
     created.payables.push(...pays.map((p) => p.id));
+    // Fase 32: cuenta lo cobrado y lo pagado.
+    await payInFull(rec, day);
+    await Promise.all(pays.map((p) => payInFull(p, day)));
 
     const { projectProfitability: data } = await trends('finance');
     assert.ok(data.projects.length <= 10);
@@ -399,6 +415,7 @@ describe('Dashboard: tendencias', () => {
     for (const p of data.projects) {
       const card = (await api('get', `/finance/projects/${p.id}/summary`, 'finance')).body.data;
       assert.equal(p.invoiced, card.invoiced.subtotal, p.code);
+      assert.equal(p.collected, card.collected, p.code);
       assert.equal(p.totalCosts, card.totalCosts, p.code);
       assert.equal(p.margin, card.margin, p.code);
       assert.equal(p.marginRatio, card.marginRatio, p.code);

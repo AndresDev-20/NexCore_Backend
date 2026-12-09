@@ -21,11 +21,11 @@
  */
 const { Op, UniqueConstraintError } = require('sequelize');
 const AppError = require('../utils/AppError');
-const { sequelize, Category, CompanySetting, Contract, FinancialAccount, Payment, PaymentAllocation, Project, RecurringService, Server, User } = require('../api/models');
+const { sequelize, Category, CompanySetting, Contract, FinancialAccount, Payment, PaymentAllocation, Project, ProjectSale, RecurringService, Server, User } = require('../api/models');
 const { tenantWhere, findInCompany } = require('../utils/tenant');
 const { getPagination, buildPaginationMeta } = require('../utils/pagination');
 const { compareDecimal } = require('../utils/decimal');
-const { OPEN_DOCUMENT_STATUSES } = require('../constants/finance');
+const { INCURRED_DOCUMENT_STATUSES, OPEN_DOCUMENT_STATUSES } = require('../constants/finance');
 const currencyService = require('./currency.service');
 const sequenceService = require('./sequence.service');
 const audit = require('./audit.service');
@@ -48,10 +48,11 @@ const userAttributes = ['id', 'fullName'];
  * @param {string} config.sequence           nombre del consecutivo
  * @param {string} config.prefixSetting      campo de CompanySetting con el prefijo
  * @param {string} config.defaultPrefix
- * @param {(project, values) => string|null} [config.projectError] regla extra del proyecto
+ * @param {(project, values, transaction) => Promise<string|null>|string|null} [config.projectError] regla extra del proyecto
  * @param {() => Error} [config.duplicateError] cuando choca un índice único distinto del código
  * @param {boolean} [config.serverLink] admite `serverId` (cuentas por pagar de servidores, excluyente con el proyecto)
  * @param {boolean} [config.recurringLink] guarda el servicio recurrente y el período que cubre (cuentas por cobrar, 17.3)
+ * @param {boolean} [config.saleLink] cuota de una venta de proyecto (cuentas por cobrar, Fase 32; solo la fija la venta)
  * @param {(doc, transaction) => Promise<void>} [config.beforeRemoveDraft] regla extra al eliminar un borrador
  */
 function createDocumentService(config) {
@@ -60,8 +61,9 @@ function createDocumentService(config) {
 
   const links = config.serverLink ? ['projectId', 'serverId'] : ['projectId'];
   const recurringFields = config.recurringLink ? ['recurringServiceId', 'periodStart', 'periodEnd'] : [];
+  const saleFields = config.saleLink ? ['projectSaleId'] : [];
   const FIELDS = [
-    'code', partyField, ...links, ...recurringFields, 'categoryId', 'concept', 'notes', 'externalInvoiceNumber', 'issueDate', 'dueDate',
+    'code', partyField, ...links, ...recurringFields, ...saleFields, 'categoryId', 'concept', 'notes', 'externalInvoiceNumber', 'issueDate', 'dueDate',
     'currencyCode', 'subtotal', 'taxAmount', 'total', 'amountPaid', 'exchangeRate', 'totalBase', 'status', 'voidReason',
   ];
   const DRAFT_EDITABLE = [
@@ -85,6 +87,7 @@ function createDocumentService(config) {
           },
         ]
       : []),
+    ...(config.saleLink ? [{ model: ProjectSale, as: 'projectSale', attributes: ['id', 'code', 'status'] }] : []),
     { model: Category, as: 'category', attributes: ['id', 'name'] },
     { model: User, as: 'issuedBy', attributes: userAttributes, paranoid: false },
     { model: User, as: 'voidedBy', attributes: userAttributes, paranoid: false },
@@ -116,6 +119,7 @@ function createDocumentService(config) {
             periodEnd: doc.periodEnd,
           }
         : {}),
+      ...(config.saleLink ? { projectSale: doc.projectSale ? { id: doc.projectSale.id, code: doc.projectSale.code, status: doc.projectSale.status } : null } : {}),
       category: doc.category ? { id: doc.category.id, name: doc.category.name } : null,
       concept: doc.concept,
       notes: doc.notes,
@@ -151,7 +155,7 @@ function createDocumentService(config) {
     if (values.projectId && (changed.has('projectId') || changed.has(partyField))) {
       const project = await Project.findOne({ where: tenantWhere(companyId, { id: values.projectId }), transaction });
       if (!project) throw invalid('projectId', 'El proyecto no existe en la empresa');
-      const message = config.projectError?.(project, values);
+      const message = await config.projectError?.(project, values, transaction);
       if (message) throw invalid('projectId', message);
     }
     if (config.serverLink) await assertServer(companyId, values, changed, transaction);
@@ -218,6 +222,7 @@ function createDocumentService(config) {
     const currentDay = await today(companyId);
 
     if (filters.status === 'open') where.status = OPEN_DOCUMENT_STATUSES;
+    else if (filters.status === 'incurred') where.status = INCURRED_DOCUMENT_STATUSES;
     else if (filters.status === 'overdue') Object.assign(where, { status: OPEN_DOCUMENT_STATUSES, dueDate: { [Op.lt]: currentDay } });
     else if (filters.status) where.status = filters.status;
     if (filters[partyField]) where[partyField] = filters[partyField];
@@ -312,6 +317,8 @@ function createDocumentService(config) {
       ...(config.recurringLink
         ? { recurringServiceId: data.recurringServiceId ?? null, periodStart: data.periodStart ?? null, periodEnd: data.periodEnd ?? null }
         : {}),
+      // Solo lo fija la venta del proyecto (la API no lo recibe).
+      ...(config.saleLink ? { projectSaleId: data.projectSaleId ?? null } : {}),
       categoryId: data.categoryId,
       concept: data.concept,
       notes: data.notes ?? null,
@@ -452,34 +459,37 @@ function createDocumentService(config) {
     );
   }
 
-  /** Anular: solo emitidos sin pagos aplicados, con motivo. data: { reason } */
-  async function voidDocument(companyId, id, data, actor) {
-    return sequelize.transaction(async (transaction) => {
-      const doc = await lock(companyId, id, transaction);
-      if (doc.status === 'draft') throw AppError.conflict('Un borrador no se anula: elimínalo');
-      if (doc.status === 'void') throw AppError.conflict(`La ${lower} ya está anulada`);
-      if (compareDecimal(doc.amountPaid, '0') !== 0) {
-        throw AppError.conflict(`Tiene pagos aplicados: anula o reasigna esos pagos antes de anular la ${lower}`);
-      }
+  /** Anular dentro de una transacción existente (lo reutiliza cancelar una venta, Fase 32). */
+  async function voidIn(companyId, id, data, actor, transaction) {
+    const doc = await lock(companyId, id, transaction);
+    if (doc.status === 'draft') throw AppError.conflict('Un borrador no se anula: elimínalo');
+    if (doc.status === 'void') throw AppError.conflict(`La ${lower} ya está anulada`);
+    if (compareDecimal(doc.amountPaid, '0') !== 0) {
+      throw AppError.conflict(`Tiene pagos aplicados: anula o reasigna esos pagos antes de anular la ${lower}`);
+    }
 
-      const before = snapshot(doc);
-      const changes = { status: 'void', voidReason: data.reason, voidedAt: new Date(), voidedByUserId: actor.userId ?? null };
-      await doc.update(changes, { transaction });
-      await audit.record(
-        {
-          ...actor,
-          action: `${entity}.voided`,
-          entityType: entity,
-          entityId: doc.id,
-          ...audit.diffValues(before, { ...before, ...changes }, ['status', 'voidReason']),
-        },
-        transaction
-      );
-      return reload(doc, companyId, transaction);
-    });
+    const before = snapshot(doc);
+    const changes = { status: 'void', voidReason: data.reason, voidedAt: new Date(), voidedByUserId: actor.userId ?? null };
+    await doc.update(changes, { transaction });
+    await audit.record(
+      {
+        ...actor,
+        action: `${entity}.voided`,
+        entityType: entity,
+        entityId: doc.id,
+        ...audit.diffValues(before, { ...before, ...changes }, ['status', 'voidReason']),
+      },
+      transaction
+    );
+    return doc;
   }
 
-  return { list, getById, create, createIn, update, removeDraft, issue, issueIn, voidDocument, present: reload, guarded, serialize, includes };
+  /** Anular: solo emitidos sin pagos aplicados, con motivo. data: { reason } */
+  async function voidDocument(companyId, id, data, actor) {
+    return sequelize.transaction(async (transaction) => reload(await voidIn(companyId, id, data, actor, transaction), companyId, transaction));
+  }
+
+  return { list, getById, create, createIn, update, removeDraft, issue, issueIn, voidIn, voidDocument, present: reload, guarded, serialize, includes };
 }
 
 module.exports = { createDocumentService };

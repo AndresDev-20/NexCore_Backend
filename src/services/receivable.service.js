@@ -5,14 +5,16 @@
  * Nexoon. El ciclo (borrador → emitida → anulada) está en
  * finance-document.service.js. Propio de las cuentas por cobrar:
  * - Tercero: cliente activo (no archivado). Categoría de INGRESO.
- * - Proyecto opcional: si tiene cliente, debe ser el mismo.
+ * - Proyecto opcional: el cliente debe haberlo comprado (una venta vigente del
+ *   proyecto a ese cliente, Fase 32). Las cuotas de una venta guardan su venta.
  * - Código CXC-0001 (prefijo de Preferencias).
  * - Cobros recurrentes (17.3): guardan su servicio y período. En borrador el
  *   cliente y la moneda no cambian. Eliminar el borrador del ÚLTIMO período
  *   cobrado de un servicio lo devuelve a "por cobrar" (se generará de nuevo);
  *   uno anterior no se elimina: se emite y se anula si no corresponde.
  */
-const { Client, Receivable, RecurringService } = require('../api/models');
+const { Op } = require('sequelize');
+const { Client, ProjectSale, Receivable, RecurringService } = require('../api/models');
 const AppError = require('../utils/AppError');
 const audit = require('./audit.service');
 const { RECEIVABLE_SEQUENCE } = require('../constants/finance');
@@ -31,8 +33,16 @@ module.exports = createDocumentService({
   sequence: RECEIVABLE_SEQUENCE,
   prefixSetting: 'receivableCodePrefix',
   defaultPrefix: 'CXC-',
-  projectError: (project, values) => (project.clientId && project.clientId !== values.clientId ? 'El proyecto es de otro cliente' : null),
+  projectError: async (project, values, transaction) => {
+    const sale = await ProjectSale.findOne({
+      where: { companyId: project.companyId, projectId: project.id, clientId: values.clientId, status: { [Op.ne]: 'cancelled' } },
+      attributes: ['id'],
+      transaction,
+    });
+    return sale ? null : 'Ese cliente no ha comprado el proyecto: registra primero la venta del proyecto a ese cliente';
+  },
   recurringLink: true,
+  saleLink: true,
   beforeRemoveDraft: async (doc, actor, transaction) => {
     if (!doc.recurringServiceId) return;
     const service = await RecurringService.findOne({ where: { id: doc.recurringServiceId, companyId: doc.companyId }, lock: transaction.LOCK.UPDATE, transaction });

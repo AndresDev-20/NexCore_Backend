@@ -36,7 +36,8 @@ router.get('/projects', authorizeAny('projects.create', 'projects.update'), asyn
 });
 
 router.get('/finance', authorize('finance.read'), async (req, res) => {
-  return sendSuccess(res, await lookupService.financeLookups(req.auth.companyId));
+  // Las categorías de gastos personales solo con finance.personal (Fase 31).
+  return sendSuccess(res, await lookupService.financeLookups(req.auth.companyId, { canSeePersonal: await hasPermission(req, 'finance.personal') }));
 });
 
 router.get('/infrastructure', authorize('infrastructure.read'), async (req, res) => {

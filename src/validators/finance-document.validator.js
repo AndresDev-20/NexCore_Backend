@@ -74,7 +74,7 @@ const rateRule = () =>
     .custom((value) => /[1-9]/.test(value))
     .withMessage('La tasa debe ser mayor que cero');
 
-const LIST_STATUSES = [...DOCUMENT_STATUSES, 'open', 'overdue'];
+const LIST_STATUSES = [...DOCUMENT_STATUSES, 'open', 'overdue', 'incurred'];
 
 /**
  * @param {string} partyField     'clientId' | 'vendorId'

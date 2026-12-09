@@ -46,6 +46,7 @@ const PERMISSIONS = [
   { key: 'projects.update', module: 'projects', description: 'Editar proyectos, equipo y versiones' },
   { key: 'projects.delete', module: 'projects', description: 'Archivar proyectos' },
   { key: 'projects.financial', module: 'projects', description: 'Ver precios, costos y rentabilidad de proyectos' },
+  { key: 'projects.sell', module: 'projects', description: 'Registrar ventas de proyectos (cuotas por cobrar y contrato de mensualidad)' },
 
   // Tareas y calendario
   { key: 'tasks.read', module: 'tasks', description: 'Ver tareas' },
@@ -65,6 +66,8 @@ const PERMISSIONS = [
   { key: 'finance.update', module: 'finance', description: 'Editar registros financieros en borrador' },
   { key: 'finance.approve', module: 'finance', description: 'Confirmar registros financieros' },
   { key: 'finance.void', module: 'finance', description: 'Anular registros financieros confirmados' },
+  // Fase 31: el detalle de los gastos personales del dueño es privado.
+  { key: 'finance.personal', module: 'finance', description: 'Ver y registrar gastos personales (retiros del dueño)' },
 
   // Equipo
   { key: 'team.read', module: 'team', description: 'Ver colaboradores' },
@@ -108,7 +111,7 @@ const SYSTEM_ROLES = [
     slug: 'admin',
     name: 'Administrador',
     description: 'Administra la operación. No modifica la empresa, los roles ni anula registros financieros.',
-    permissions: exclude('company.update', 'roles.manage', 'finance.void'),
+    permissions: exclude('company.update', 'roles.manage', 'finance.void', 'finance.personal'),
   },
   {
     slug: 'finance',
@@ -118,7 +121,7 @@ const SYSTEM_ROLES = [
       'dashboard.read', 'dashboard.financial',
       'company.read', 'settings.read',
       'clients.read', 'contracts.read',
-      'projects.read', 'projects.read_all', 'projects.financial',
+      'projects.read', 'projects.read_all', 'projects.financial', 'projects.sell',
       'infrastructure.read', 'infrastructure.financial',
       'finance.read', 'finance.create', 'finance.update', 'finance.approve',
       'team.read', 'team.costs',

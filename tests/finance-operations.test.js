@@ -16,6 +16,7 @@ const {
 const { todayIn, addDays } = require('../src/utils/dates');
 const { subtractDecimal } = require('../src/utils/decimal');
 const { createTestUser, removeTestUsers } = require('./helpers/users');
+const { sellProject, removeSales } = require('./helpers/sales');
 
 const trackedUsers = [];
 const customRoleIds = [];
@@ -64,6 +65,7 @@ after(async () => {
   await Payment.destroy({ where: { companyId: companyIds } });
   await Receivable.destroy({ where: { companyId: companyIds } });
   await Payable.destroy({ where: { companyId: companyIds } });
+  await removeSales({ companyId: companyIds });
   await Project.destroy({ where: { companyId: companyIds } });
   await FinancialAccount.destroy({ where: { companyId: companyIds } });
   await Client.destroy({ where: { companyId: companyIds } });
@@ -248,7 +250,12 @@ describe('Resumen financiero', () => {
     assert.equal(summary.baseCurrency, 'COP');
     assert.deepEqual(summary.invoiced, { documents: 2, subtotal: '1400000.00', tax: '190000.00', total: '1590000.00' });
     assert.deepEqual(summary.incurred, { documents: 1, subtotal: '300000.00', tax: '57000.00', total: '357000.00' });
-    assert.equal(summary.profit, '1100000.00'); // sin IVA
+    // Fase 32: utilidad = lo cobrado − lo pagado, sin IVA.
+    // Cobrado: 500.000 × 1.000.000/1.190.000 = 420.168,07 + retención 20.000 × 1.000.000/1.190.000 = 16.806,72.
+    assert.equal(summary.collected, '436974.79');
+    // Pagado: 100.000 × 300.000/357.000.
+    assert.equal(summary.spent, '84033.61');
+    assert.equal(summary.profit, '352941.18');
     assert.equal(summary.received, '500000.00');
     assert.equal(summary.paid, '100000.00');
     assert.equal(summary.netCashFlow, '400000.00');
@@ -257,6 +264,7 @@ describe('Resumen financiero', () => {
     const feb = summary.months[1];
     assert.equal(feb.invoiced, '1400000.00');
     assert.equal(feb.netCashFlow, '400000.00');
+    assert.equal(feb.profit, '352941.18');
     assert.equal(summary.months[0].invoiced, '0.00');
 
     // Anular hoy el recibo no cambia febrero: la compensación cuenta en la fecha de la anulación.
@@ -265,8 +273,10 @@ describe('Resumen financiero', () => {
     const again = await ok(await api('get', '/finance/summary?dateFrom=2026-01-01&dateTo=2026-03-31'));
     assert.equal(again.received, '500000.00');
     assert.equal(again.withholdings.byClients, '0.00'); // la retención se reversó con el pago
+    assert.equal(again.profit, '352941.18', 'la utilidad de febrero no cambia');
     const now = await ok(await api('get', `/finance/summary?dateFrom=${today}&dateTo=${today}`));
     assert.equal(now.received, subtractDecimal(before.received, '500000'));
+    assert.equal(now.collected, subtractDecimal(before.collected, '436974.79'), 'lo cobrado se resta en la fecha de la anulación');
   });
 
   it('pendiente por cobrar y pagar, vencido, validaciones y permisos', async () => {
@@ -327,13 +337,15 @@ describe('Resumen de un cliente y de un proyecto (14.6)', () => {
     assert.equal((await api('get', `/finance/clients/${client.id}/summary`, 'pm')).status, 403);
   });
 
-  it('proyecto: facturado frente a costos y margen sin IVA', async () => {
+  it('proyecto: utilidad = cobrado − costos pagados, sin IVA; lo facturado y causado como referencia', async () => {
     const client = await newClient();
     const vendor = await newVendor();
-    const project = await Project.create({ companyId: nexoon.id, code: `T-${randomUUID().slice(0, 6)}`, name: 'Portal', category: 'other', currencyCode: 'COP', clientId: client.id });
-    await issued('/receivables', { clientId: client.id, projectId: project.id, categoryId: income.id, concept: 'Entrega 1', subtotal: '1000000', taxAmount: '190000' });
+    const bank = await newAccount({ openingDate: '2026-01-01' });
+    const project = await Project.create({ companyId: nexoon.id, code: `T-${randomUUID().slice(0, 6)}`, name: 'Portal', category: 'other', currencyCode: 'COP' });
+    await sellProject(project, client.id);
+    const first = await issued('/receivables', { clientId: client.id, projectId: project.id, categoryId: income.id, concept: 'Entrega 1', subtotal: '1000000', taxAmount: '190000' });
     await issued('/receivables', { clientId: client.id, projectId: project.id, categoryId: income.id, concept: 'Entrega USD', subtotal: '100', currencyCode: 'USD' }, { exchangeRate: '4000' });
-    await issued('/payables', { vendorId: vendor.id, projectId: project.id, categoryId: expense.id, concept: 'Diseño', subtotal: '300000', taxAmount: '57000' });
+    const design = await issued('/payables', { vendorId: vendor.id, projectId: project.id, categoryId: expense.id, concept: 'Diseño', subtotal: '300000', taxAmount: '57000' });
     const voided = await issued('/payables', { vendorId: vendor.id, projectId: project.id, categoryId: expense.id, concept: 'Mal hecha', subtotal: '999999' });
     await ok(await api('post', `/payables/${voided.id}/void`, 'owner').send({ reason: 'Se registró mal' }));
 
@@ -343,8 +355,20 @@ describe('Resumen de un cliente y de un proyecto (14.6)', () => {
     assert.equal(data.costs.subtotal, '300000.00');
     assert.equal(data.costs.total, '357000.00');
     assert.equal(data.costs.documents, 1); // la anulada no cuenta
-    assert.equal(data.margin, '1100000.00');
-    assert.equal(data.marginRatio, '0.7857');
+    // Nada cobrado ni pagado todavía: utilidad 0.
+    assert.equal(data.collected, '0.00');
+    assert.equal(data.margin, '0.00');
+    assert.equal(data.marginRatio, null);
+
+    // El cliente paga toda la Entrega 1 y Nexoon paga el diseño.
+    await payment({ direction: 'incoming', clientId: client.id, financialAccountId: bank.id, amount: '1190000', paymentDate: today, allocations: [{ documentId: first.id, amount: '1190000' }] });
+    await payment({ direction: 'outgoing', vendorId: vendor.id, financialAccountId: bank.id, amount: '357000', paymentDate: today, allocations: [{ documentId: design.id, amount: '357000' }] });
+    const paid = await ok(await api('get', `/finance/projects/${project.id}/summary`));
+    assert.equal(paid.collected, '1000000.00');
+    assert.deepEqual(paid.paidCosts, { direct: '300000.00', servers: '0.00' });
+    assert.equal(paid.totalCosts, '300000.00');
+    assert.equal(paid.margin, '700000.00');
+    assert.equal(paid.marginRatio, '0.7000');
 
     const empty = await Project.create({ companyId: nexoon.id, code: `T-${randomUUID().slice(0, 6)}`, name: 'Vacío', category: 'other', currencyCode: 'COP' });
     const none = await ok(await api('get', `/finance/projects/${empty.id}/summary`));

@@ -108,7 +108,10 @@ async function assertRules(companyId, values, changed, transaction) {
     const project = await Project.findOne({ where: tenantWhere(companyId, { id: values.projectId }), transaction });
     if (!project) throw invalid('projectId', 'El proyecto no existe en la empresa');
     if (changed.has('projectId') && project.archivedAt) throw invalid('projectId', 'El proyecto está archivado');
-    if (project.clientId !== values.clientId) throw invalid('projectId', 'El proyecto debe ser del mismo cliente del contrato');
+    // Fase 32: el proyecto se vende a muchos clientes; el del contrato debe haberlo comprado.
+    if (!(await require('./project-buyers.service').hasBought(companyId, project.id, values.clientId, transaction))) {
+      throw invalid('projectId', 'Ese cliente no ha comprado el proyecto: registra primero la venta');
+    }
   }
   if (changed.has('ownerUserId') && values.ownerUserId) {
     const owner = await User.findOne({ where: tenantWhere(companyId, { id: values.ownerUserId, status: 'active' }), transaction });

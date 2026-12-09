@@ -41,8 +41,8 @@ function periods(day) {
   };
 }
 
-/** Margen = utilidad / facturado (4 decimales) o null si no hubo facturación. */
-const marginOf = (profit, invoiced) => (compareDecimal(invoiced, '0') > 0 ? divideDecimal(profit, invoiced, { resultScale: 4 }) : null);
+/** Margen = utilidad / lo cobrado (4 decimales; Fase 32) o null si no se cobró nada. */
+const marginOf = (profit, collected) => (compareDecimal(collected, '0') > 0 ? divideDecimal(profit, collected, { resultScale: 4 }) : null);
 
 /**
  * Convierte montos por moneda a la moneda base con la tasa vigente hoy.
@@ -104,10 +104,15 @@ async function financeIndicators(companyId, day, { withInfrastructure }) {
     previousPeriod: previous,
     invoiced: pair(now.invoiced.subtotal, before.invoiced.subtotal),
     incurred: pair(now.incurred.subtotal, before.incurred.subtotal),
+    // Fase 32: la utilidad es lo cobrado − lo pagado, sin IVA.
+    collected: pair(now.collected, before.collected),
+    spent: pair(now.spent, before.spent),
     profit: pair(now.profit, before.profit),
-    margin: pair(marginOf(now.profit, now.invoiced.subtotal), marginOf(before.profit, before.invoiced.subtotal)),
+    margin: pair(marginOf(now.profit, now.collected), marginOf(before.profit, before.collected)),
     received: pair(now.received, before.received),
     paid: pair(now.paid, before.paid),
+    // Retiros del dueño (Fase 31): bajan la caja, no la utilidad.
+    withdrawals: pair(now.withdrawals, before.withdrawals),
     netCashFlow: pair(now.netCashFlow, before.netCashFlow),
     receivables: now.receivables,
     payables: now.payables,

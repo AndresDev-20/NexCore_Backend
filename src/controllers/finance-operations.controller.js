@@ -5,6 +5,7 @@ const transferService = require('../services/account-transfer.service');
 const summaryService = require('../services/finance-summary.service');
 const { actorFromRequest } = require('../services/audit.service');
 const { sendSuccess, sendCreated, sendPaginated } = require('../utils/response');
+const { hasPermission } = require('../middlewares/authorize');
 
 async function listTransfers(req, res) {
   const { rows, meta } = await transferService.list(req.auth.companyId, req.validated);
@@ -30,7 +31,9 @@ async function balances(req, res) {
 
 async function movements(req, res) {
   const { id, ...period } = req.validated;
-  return sendSuccess(res, await summaryService.movements(req.auth.companyId, id, period));
+  // El detalle de los retiros del dueño (en qué se gastó) solo con finance.personal (Fase 31).
+  const canSeePersonal = await hasPermission(req, 'finance.personal');
+  return sendSuccess(res, await summaryService.movements(req.auth.companyId, id, period, { canSeePersonal }));
 }
 
 async function summary(req, res) {

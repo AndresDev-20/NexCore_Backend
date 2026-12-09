@@ -5,7 +5,8 @@
  * Los seeders los cargan para cada empresa; después cada empresa los ajusta.
  */
 
-const CATEGORY_TYPES = ['income', 'expense'];
+// personal (Fase 31): gastos personales del dueño (retiros), que no son gastos del negocio.
+const CATEGORY_TYPES = ['income', 'expense', 'personal'];
 
 const DEFAULT_CATEGORIES = {
   income: [
@@ -28,6 +29,7 @@ const DEFAULT_CATEGORIES = {
     'Transporte',
     'Otros gastos',
   ],
+  personal: ['Transporte', 'Alimentación', 'Moto y vehículo', 'Compras personales', 'Salud', 'Hogar', 'Otros gastos personales'],
 };
 
 const PAYMENT_METHOD_TYPES = ['bank_transfer', 'cash', 'card', 'digital_wallet', 'online_payment', 'other'];

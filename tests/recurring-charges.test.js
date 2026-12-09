@@ -15,6 +15,7 @@ const {
 const { addDays, addMonths } = require('../src/utils/dates');
 const { today } = require('../src/services/finance-document.helpers');
 const { createTestUser, removeTestUsers } = require('./helpers/users');
+const { sellProject, removeSales } = require('./helpers/sales');
 
 const trackedUsers = [];
 const tokens = {};
@@ -44,6 +45,7 @@ after(async () => {
   await Receivable.destroy({ where: { recurringServiceId: services.map((s) => s.id) } });
   await RecurringService.destroy({ where: { id: services.map((s) => s.id) } });
   await Contract.destroy({ where: { id: contracts.map((c) => c.id) } });
+  await removeSales({ projectId: created.projects });
   await Project.destroy({ where: { id: created.projects } });
   await Client.destroy({ where: { id: created.clients }, force: true });
   await CompanySequence.destroy({ where: { companyId: nexoon.id, name: ['contract', 'receivable'] } });
@@ -58,8 +60,9 @@ const api = (method, path, who = 'admin') =>
 async function contractWithService(serviceBody = {}, { activate = true, clientExtra = {} } = {}) {
   const client = await Client.create({ companyId: nexoon.id, type: 'company', name: `Cliente ${randomUUID().slice(0, 6)}`, status: 'client', ...clientExtra });
   created.clients.push(client.id);
-  const project = await Project.create({ companyId: nexoon.id, code: `T-${randomUUID().slice(0, 6)}`, name: 'Portal', category: 'other', currencyCode: 'COP', clientId: client.id });
+  const project = await Project.create({ companyId: nexoon.id, code: `T-${randomUUID().slice(0, 6)}`, name: 'Portal', category: 'other', currencyCode: 'COP' });
   created.projects.push(project.id);
+  await sellProject(project, client.id);
   const contract = (await api('post', '/contracts').send({ clientId: client.id, projectId: project.id, title: 'Soporte', type: 'support', startDate: '2026-01-01' })).body.data;
   const service = await api('post', `/contracts/${contract.id}/services`).send({
     categoryId: income.id, name: 'Soporte mensual', subtotal: '100000', taxAmount: '19000', currencyCode: 'COP', billingCycle: 'monthly', startDate: addMonths(day, -2), ...serviceBody,

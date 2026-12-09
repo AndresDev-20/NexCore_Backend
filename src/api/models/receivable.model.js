@@ -12,6 +12,8 @@ module.exports = (sequelize, DataTypes) => {
       code: { type: DataTypes.STRING(20) },
       clientId: { type: DataTypes.UUID, allowNull: false, field: 'client_id' },
       projectId: { type: DataTypes.UUID, field: 'project_id' },
+      /** Cuota de una venta de proyecto (Fase 32). */
+      projectSaleId: { type: DataTypes.UUID, field: 'project_sale_id' },
       /** Cobro generado por un servicio recurrente (17.3) y el período que cubre. */
       recurringServiceId: { type: DataTypes.UUID, field: 'recurring_service_id' },
       periodStart: { type: DataTypes.DATEONLY, field: 'period_start' },
@@ -42,6 +44,7 @@ module.exports = (sequelize, DataTypes) => {
   Receivable.associate = (models) => {
     Receivable.belongsTo(models.Client, { foreignKey: 'clientId', as: 'client' });
     Receivable.belongsTo(models.Project, { foreignKey: 'projectId', as: 'project' });
+    Receivable.belongsTo(models.ProjectSale, { foreignKey: 'projectSaleId', as: 'projectSale' });
     Receivable.belongsTo(models.RecurringService, { foreignKey: 'recurringServiceId', as: 'recurringService' });
     Receivable.belongsTo(models.Category, { foreignKey: 'categoryId', as: 'category' });
     Receivable.belongsTo(models.User, { foreignKey: 'issuedByUserId', as: 'issuedBy' });

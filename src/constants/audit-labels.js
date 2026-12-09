@@ -61,6 +61,8 @@ const ENTITIES = {
   report: ['Reportes', 'un reporte'],
   monitored_site: ['Sitios monitoreados', 'un sitio monitoreado'],
   server_monitor: ['Agentes de monitoreo', 'el agente de monitoreo de un servidor'],
+  owner_withdrawal: ['Gastos personales', 'un gasto personal'],
+  project_sale: ['Ventas de proyectos', 'una venta de proyecto'],
 };
 
 const VERBS = {
@@ -106,6 +108,8 @@ const VERBS = {
   credentials_rotated: 'Rotó la credencial de',
   plan_changed: 'Cambió el plan de',
   allocation_changed: 'Cambió la distribución de costos de',
+  contract_linked: 'Vinculó el contrato de mensualidad a',
+  installments_added: 'Programó cuotas de',
 };
 
 const entityLabel = (type) => ENTITIES[type]?.[0] ?? type;

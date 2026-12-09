@@ -61,8 +61,6 @@ const technologiesRule = body('technologies')
 
 const commonOptional = [
   nullable('description').isString().bail().trim().isLength({ max: 2000 }).withMessage('La descripción admite máximo 2000 caracteres'),
-  nullable('clientId').isUUID().withMessage('clientId no es un identificador válido'),
-  nullable('opportunityId').isUUID().withMessage('opportunityId no es un identificador válido'),
   body('priority').optional().isIn(PROJECT_PRIORITIES).withMessage(`La prioridad debe ser: ${PROJECT_PRIORITIES.join(', ')}`),
   nullable('managerEmployeeId').isUUID().withMessage('managerEmployeeId no es un identificador válido'),
   dateRule('startDate', 'La fecha de inicio'),

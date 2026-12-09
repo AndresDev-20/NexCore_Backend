@@ -13,6 +13,7 @@ const { sequelize, Company, CompanySequence, Client, Project, Contract, AuditLog
 const { addDays } = require('../src/utils/dates');
 const { today } = require('../src/services/finance-document.helpers');
 const { createTestUser, removeTestUsers } = require('./helpers/users');
+const { sellProject, removeSales } = require('./helpers/sales');
 
 const trackedUsers = [];
 const tokens = {};
@@ -43,6 +44,7 @@ after(async () => {
   const companyIds = [nexoon.id, ...otherCompanies.map((c) => c.id)];
   await Contract.destroy({ where: { companyId: companyIds, clientId: created.clients } });
   await Contract.destroy({ where: { companyId: otherCompanies.map((c) => c.id) } });
+  await removeSales({ projectId: created.projects });
   await Project.destroy({ where: { id: created.projects } });
   await Client.destroy({ where: { id: created.clients }, force: true });
   await CompanySequence.destroy({ where: { companyId: nexoon.id, name: 'contract' } });
@@ -61,9 +63,11 @@ async function newClient(extra = {}) {
   created.clients.push(client.id);
   return client;
 }
-async function newProject(extra = {}) {
+/** Fase 32: `clientId` = el cliente que compró el proyecto (se registra la venta). */
+async function newProject({ clientId, ...extra } = {}) {
   const project = await Project.create({ companyId: nexoon.id, code: `T-${unique()}`, name: 'Proyecto', category: 'other', currencyCode: 'COP', ...extra });
   created.projects.push(project.id);
+  if (clientId) await sellProject(project, clientId);
   return project;
 }
 

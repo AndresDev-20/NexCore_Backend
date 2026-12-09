@@ -76,15 +76,16 @@ async function expensesByCategory(companyId, { from, to }) {
 /**
  * Rentabilidad acumulada de los proyectos no archivados (las mismas reglas que
  * la ficha del proyecto; cálculo compartido en profitability.service). Devuelve
- * los TOP_PROJECTS con más movimiento (facturado + costos) y, sobre todos,
+ * los TOP_PROJECTS con más movimiento (facturado + cobrado + costos) y, sobre todos,
  * cuántos tienen pérdida.
  */
 async function projectProfitability(companyId) {
   const rows = (await profitability.projectFigures(companyId))
     .filter((p) => !p.archived)
-    .map(({ clientId, archived, ...p }) => p);
+    .map(({ clientId, clients, archived, ...p }) => p);
   const withActivity = rows.filter(profitability.hasActivity);
-  const volume = (r) => addDecimal(r.invoiced, r.totalCosts);
+  // Movimiento: lo facturado, lo cobrado y los costos (Fase 32).
+  const volume = (r) => addDecimal(addDecimal(r.invoiced, r.collected), r.totalCosts);
   const top = [...withActivity].sort((a, b) => compareDecimal(volume(b), volume(a)) || a.code.localeCompare(b.code)).slice(0, TOP_PROJECTS);
   return {
     projects: top.sort((a, b) => compareDecimal(b.margin, a.margin) || a.code.localeCompare(b.code)),

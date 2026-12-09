@@ -13,8 +13,6 @@ module.exports = (sequelize, DataTypes) => {
       name: { type: DataTypes.STRING(160), allowNull: false },
       description: { type: DataTypes.STRING(2000) },
       category: { type: DataTypes.ENUM(...PROJECT_CATEGORIES), allowNull: false },
-      clientId: { type: DataTypes.UUID, field: 'client_id' },
-      opportunityId: { type: DataTypes.UUID, field: 'opportunity_id' },
       status: { type: DataTypes.ENUM(...PROJECT_STATUSES), allowNull: false, defaultValue: 'idea' },
       priority: { type: DataTypes.ENUM(...PROJECT_PRIORITIES), allowNull: false, defaultValue: 'medium' },
       managerEmployeeId: { type: DataTypes.UUID, field: 'manager_employee_id' },
@@ -24,6 +22,7 @@ module.exports = (sequelize, DataTypes) => {
       technologies: { type: DataTypes.JSON },
       repositoryUrl: { type: DataTypes.STRING(300), field: 'repository_url' },
       productionUrl: { type: DataTypes.STRING(300), field: 'production_url' },
+      // Precio de lista (Fase 32): fijo; cada venta guarda su precio acordado.
       // DECIMAL llega como string: nunca convertir a número de JavaScript.
       developmentPrice: { type: DataTypes.DECIMAL(18, 2), field: 'development_price' },
       currencyCode: { type: DataTypes.CHAR(3), allowNull: false, field: 'currency_code' },
@@ -33,8 +32,7 @@ module.exports = (sequelize, DataTypes) => {
   );
 
   Project.associate = (models) => {
-    Project.belongsTo(models.Client, { foreignKey: 'clientId', as: 'client' });
-    Project.belongsTo(models.Opportunity, { foreignKey: 'opportunityId', as: 'opportunity' });
+    Project.hasMany(models.ProjectSale, { foreignKey: 'projectId', as: 'sales' });
     Project.belongsTo(models.Employee, { foreignKey: 'managerEmployeeId', as: 'manager' });
     Project.hasMany(models.ProjectStatusHistory, { foreignKey: 'projectId', as: 'statusHistory' });
     Project.hasMany(models.ProjectMember, { foreignKey: 'projectId', as: 'members' });

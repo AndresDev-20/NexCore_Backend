@@ -10,11 +10,12 @@
  *   historial y la auditoría en la misma transacción. Un proyecto no se crea
  *   finalizado ni cancelado; salir de esos estados exige una nota. Al pasar a
  *   producción sin fecha de entrega real se registra la de hoy.
- * - El cliente es opcional (productos propios). Si se indica, debe ser de la
- *   empresa y no estar archivado. La oportunidad debe estar ganada y ser de
- *   ese cliente (si no se indica el cliente, se toma el de la oportunidad).
+ * - Un proyecto no tiene UN cliente (Fase 32): se vende a muchos. Cada venta
+ *   (project-sale.service) guarda el cliente, la oportunidad y el precio
+ *   acordado; `clients` lista los compradores vigentes. El filtro `clientId`
+ *   trae los proyectos que ese cliente compró.
  * - El responsable es un colaborador activo de la empresa.
- * - El precio de desarrollo (y su moneda) solo se ve o modifica con
+ * - El precio de lista (developmentPrice, fijo) y su moneda solo se ve o modifica con
  *   `projects.financial`; sin ese permiso no viaja en la respuesta.
  * - No se borran: se archivan (salvo en estados de trabajo activo). Un
  *   proyecto archivado no se modifica.
@@ -26,9 +27,10 @@
 const { Op, UniqueConstraintError } = require('sequelize');
 const AppError = require('../utils/AppError');
 const {
-  sequelize, Client, CompanySetting, Employee, Opportunity, Project, ProjectMilestone, ProjectStatusHistory,
+  sequelize, CompanySetting, Employee, Project, ProjectMilestone, ProjectSale, ProjectStatusHistory,
   ProjectVersion, User,
 } = require('../api/models');
+const { buyersByProject } = require('./project-buyers.service');
 const { tenantWhere } = require('../utils/tenant');
 const { getPagination, buildPaginationMeta } = require('../utils/pagination');
 const { todayIn } = require('../utils/dates');
@@ -40,12 +42,12 @@ const audit = require('./audit.service');
 const { resolveScope, applyScope, findVisibleProject } = require('./project-access.service');
 
 const FIELDS = [
-  'code', 'name', 'description', 'category', 'clientId', 'opportunityId', 'status', 'priority',
+  'code', 'name', 'description', 'category', 'status', 'priority',
   'managerEmployeeId', 'startDate', 'estimatedDeliveryDate', 'actualDeliveryDate', 'technologies',
   'repositoryUrl', 'productionUrl', 'developmentPrice', 'currencyCode',
 ];
 const EDITABLE = [
-  'name', 'description', 'category', 'clientId', 'opportunityId', 'priority', 'managerEmployeeId',
+  'name', 'description', 'category', 'priority', 'managerEmployeeId',
   'startDate', 'estimatedDeliveryDate', 'actualDeliveryDate', 'technologies', 'repositoryUrl',
   'productionUrl', 'developmentPrice', 'currencyCode',
 ];
@@ -60,14 +62,12 @@ const SORT_FIELDS = {
 };
 
 const includes = [
-  { model: Client, as: 'client', attributes: ['id', 'name', 'status', 'archivedAt'] },
-  { model: Opportunity, as: 'opportunity', attributes: ['id', 'title', 'stage'] },
   { model: Employee, as: 'manager', attributes: ['id', 'fullName', 'position', 'status'] },
 ];
 
 const invalid = (field, message) => AppError.validation([{ field, location: 'body', message }]);
 
-function serialize(project, { canSeeFinancial }) {
+function serialize(project, { canSeeFinancial }, buyers = []) {
   const data = {
     id: project.id,
     code: project.code,
@@ -76,12 +76,8 @@ function serialize(project, { canSeeFinancial }) {
     category: project.category,
     status: project.status,
     priority: project.priority,
-    client: project.client
-      ? { id: project.client.id, name: project.client.name, status: project.client.status, isArchived: Boolean(project.client.archivedAt) }
-      : null,
-    opportunity: project.opportunity
-      ? { id: project.opportunity.id, title: project.opportunity.title, stage: project.opportunity.stage }
-      : null,
+    // Compradores con venta vigente (Fase 32).
+    clients: buyers,
     manager: project.manager
       ? { id: project.manager.id, fullName: project.manager.fullName, position: project.manager.position, status: project.manager.status }
       : null,
@@ -127,34 +123,13 @@ function assertDates(merged) {
   }
 }
 
-/**
- * Verifica cliente, oportunidad y responsable. Devuelve el clientId final
- * (si solo llega la oportunidad, el cliente es el de la oportunidad).
- */
+/** Verifica el responsable. */
 async function assertRelations(companyId, merged, changed, transaction) {
-  let { clientId } = merged;
-
-  if (merged.opportunityId && (changed.has('opportunityId') || changed.has('clientId'))) {
-    const opportunity = await Opportunity.findOne({ where: tenantWhere(companyId, { id: merged.opportunityId }), transaction });
-    if (!opportunity) throw invalid('opportunityId', 'La oportunidad no existe en la empresa');
-    if (opportunity.stage !== 'won') throw invalid('opportunityId', 'Solo se puede vincular una oportunidad ganada');
-    if (!clientId) clientId = opportunity.clientId;
-    if (opportunity.clientId !== clientId) throw invalid('opportunityId', 'La oportunidad no pertenece a ese cliente');
-  }
-
-  if (clientId && (changed.has('clientId') || changed.has('opportunityId'))) {
-    const client = await Client.findOne({ where: tenantWhere(companyId, { id: clientId }), transaction });
-    if (!client) throw invalid('clientId', 'El cliente no existe en la empresa');
-    if (client.archivedAt) throw invalid('clientId', 'El cliente está archivado');
-  }
-
   if (merged.managerEmployeeId && changed.has('managerEmployeeId')) {
     const manager = await Employee.findOne({ where: tenantWhere(companyId, { id: merged.managerEmployeeId }), transaction });
     if (!manager) throw invalid('managerEmployeeId', 'El responsable no existe en el equipo');
     if (manager.status !== 'active') throw invalid('managerEmployeeId', 'El responsable debe ser un colaborador activo');
   }
-
-  return clientId ?? null;
 }
 
 async function lockEditable(companyId, id, transaction, access) {
@@ -165,7 +140,8 @@ async function lockEditable(companyId, id, transaction, access) {
 
 async function reload(project, transaction, actor) {
   await project.reload({ include: includes, transaction });
-  return serialize(project, actor);
+  const buyers = await buyersByProject(project.companyId, [project.id], { transaction });
+  return serialize(project, actor, buyers.get(project.id));
 }
 
 async function recordStatus(companyId, project, fromStatus, note, actor, transaction) {
@@ -197,7 +173,15 @@ async function list(companyId, filters, access) {
   if (filters.status) where.status = filters.status;
   else if (filters.group === 'active') where.status = ACTIVE_STATUSES;
   else if (filters.group === 'closed') where.status = CLOSED_STATUSES;
-  if (filters.clientId) where.clientId = filters.clientId;
+  if (filters.clientId) {
+    // Los que ese cliente compró (venta no cancelada).
+    const sales = await ProjectSale.findAll({
+      where: { companyId, clientId: filters.clientId, status: { [Op.ne]: 'cancelled' } },
+      attributes: ['projectId'],
+      raw: true,
+    });
+    where.id = { [Op.in]: sales.map((r) => r.projectId) };
+  }
   if (filters.managerId) where.managerEmployeeId = filters.managerId;
   if (filters.priority) where.priority = filters.priority;
   if (filters.category) where.category = filters.category;
@@ -217,7 +201,8 @@ async function list(companyId, filters, access) {
     offset,
     distinct: true,
   });
-  return { rows: rows.map((p) => serialize(p, { canSeeFinancial })), meta: buildPaginationMeta({ total: count, page, limit }) };
+  const buyers = await buyersByProject(companyId, rows.map((p) => p.id));
+  return { rows: rows.map((p) => serialize(p, { canSeeFinancial }, buyers.get(p.id))), meta: buildPaginationMeta({ total: count, page, limit }) };
 }
 
 /** Cantidad de proyectos (no archivados) por estado, dentro de lo que el actor puede ver. */
@@ -253,8 +238,9 @@ async function getById(companyId, id, access) {
       order: [['releasedAt', 'DESC'], ['createdAt', 'DESC']],
     }),
   ]);
+  const buyers = await buyersByProject(companyId, [project.id]);
   return {
-    ...serialize(project, access),
+    ...serialize(project, access, buyers.get(project.id)),
     nextMilestone: nextMilestone ? { id: nextMilestone.id, title: nextMilestone.title, dueDate: nextMilestone.dueDate } : null,
     currentVersion: currentVersion ? { id: currentVersion.id, version: currentVersion.version, releasedAt: currentVersion.releasedAt } : null,
   };
@@ -274,8 +260,6 @@ async function create(companyId, data, actor) {
         name: data.name,
         description: data.description ?? null,
         category: data.category,
-        clientId: data.clientId ?? null,
-        opportunityId: data.opportunityId ?? null,
         status,
         priority: data.priority ?? 'medium',
         managerEmployeeId: data.managerEmployeeId ?? null,
@@ -291,7 +275,7 @@ async function create(companyId, data, actor) {
       if (status === 'production' && !values.actualDeliveryDate) values.actualDeliveryDate = todayIn(timezone);
 
       assertDates(values);
-      values.clientId = await assertRelations(companyId, values, new Set(Object.keys(values)), transaction);
+      await assertRelations(companyId, values, new Set(Object.keys(values)), transaction);
       if (data.currencyCode) await currencyService.assertActiveCurrency(companyId, values.currencyCode, transaction);
 
       const settings = await CompanySetting.findOne({ where: { companyId }, transaction });
@@ -328,16 +312,9 @@ async function update(companyId, id, data, actor) {
     if ('technologies' in requested && requested.technologies === null) requested.technologies = [];
     const changes = realChanges(before, requested);
 
-    // Si cambia el cliente y no se indica oportunidad, la de otro cliente se desvincula.
-    if ('clientId' in changes && !('opportunityId' in changes) && before.opportunityId) {
-      const opportunity = await Opportunity.findByPk(before.opportunityId, { transaction });
-      if (opportunity && opportunity.clientId !== changes.clientId) changes.opportunityId = null;
-    }
-
     const merged = { ...before, ...changes };
     assertDates(merged);
-    const finalClientId = await assertRelations(companyId, merged, new Set(Object.keys(changes)), transaction);
-    if (finalClientId !== merged.clientId) changes.clientId = finalClientId;
+    await assertRelations(companyId, merged, new Set(Object.keys(changes)), transaction);
     if ('currencyCode' in changes) await currencyService.assertActiveCurrency(companyId, changes.currencyCode, transaction);
 
     const diff = audit.diffValues(before, { ...before, ...changes }, Object.keys(changes));

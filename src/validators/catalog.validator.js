@@ -44,13 +44,13 @@ const includeInactiveRule = query('includeInactive')
 /* ---------- Categorías ---------- */
 
 const listCategoriesRules = [
-  query('type').optional().isIn(CATEGORY_TYPES).withMessage('type debe ser income o expense'),
+  query('type').optional().isIn(CATEGORY_TYPES).withMessage('type debe ser income, expense o personal'),
   includeInactiveRule,
 ];
 
 const createCategoryRules = [
   nameRule(body('name'), 80),
-  body('type').optional().isIn(CATEGORY_TYPES).withMessage('El tipo debe ser income (ingreso) o expense (gasto)'),
+  body('type').optional().isIn(CATEGORY_TYPES).withMessage('El tipo debe ser income (ingreso), expense (gasto del negocio) o personal (gasto personal)'),
   body('parentId').optional({ values: 'null' }).isUUID().withMessage('parentId no es un identificador válido'),
   descriptionRule,
   sortOrderRule,

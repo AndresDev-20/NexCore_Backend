@@ -83,7 +83,15 @@ const serverRows = (companyId) =>
   Server.findAll({ where: tenantWhere(companyId), attributes: ['id', 'name', 'status', 'cancelledOn'], order: [['name', 'ASC']] });
 const server = (row) => ({ id: row.id, name: row.name, status: row.status, cancelledOn: row.cancelledOn });
 const party = (row) => ({ id: row.id, name: row.name, tradeName: row.tradeName, isArchived: Boolean(row.archivedAt) });
-const project = (p) => ({ id: p.id, code: p.code, name: p.name, clientId: p.clientId, isArchived: Boolean(p.archivedAt) });
+/** Proyecto con los clientes que lo compraron (Fase 32: `clientIds`, ventas vigentes; antes era un solo `clientId`). */
+const project = (p) => ({ id: p.id, code: p.code, name: p.name, clientIds: p.clientIds ?? [], isArchived: Boolean(p.archivedAt) });
+
+/** Proyectos (where) con `clientIds` de sus compradores. */
+async function projectsWithBuyers(companyId, where) {
+  const rows = await Project.findAll({ where, attributes: ['id', 'code', 'name', 'archivedAt'], order: [['code', 'DESC']] });
+  const buyers = await require('./project-buyers.service').buyersByProject(companyId, rows.map((r) => r.id));
+  return rows.map((r) => Object.assign(r, { clientIds: (buyers.get(r.id) ?? []).map((c) => c.id) }));
+}
 
 /**
  * Listas para los formularios de Finanzas (Fase 14, tarea 14.1): clientes y
@@ -94,13 +102,13 @@ const project = (p) => ({ id: p.id, code: p.code, name: p.name, clientId: p.clie
  * (solo id, nombre y estado) para imputarles cuentas por pagar. Solo lo
  * indispensable para elegir.
  */
-async function financeLookups(companyId) {
+async function financeLookups(companyId, { canSeePersonal = false } = {}) {
   const [{ baseCurrency, currencies }, settings, clients, vendors, projects, categories, paymentMethods, accounts, servers] = await Promise.all([
     crmLookups(companyId),
     CompanySetting.findOne({ where: { companyId }, attributes: ['defaultPaymentTermsDays'] }),
     Client.findAll({ where: tenantWhere(companyId), attributes: ['id', 'name', 'tradeName', 'archivedAt'], order: [['name', 'ASC']] }),
     Vendor.findAll({ where: tenantWhere(companyId), attributes: ['id', 'name', 'tradeName', 'defaultCategoryId', 'archivedAt'], order: [['name', 'ASC']] }),
-    Project.findAll({ where: tenantWhere(companyId), attributes: ['id', 'code', 'name', 'clientId', 'archivedAt'], order: [['code', 'DESC']] }),
+    projectsWithBuyers(companyId, tenantWhere(companyId)),
     Category.findAll({ where: tenantWhere(companyId, { isActive: true }), attributes: ['id', 'name', 'type', 'parentId'], order: [['name', 'ASC']] }),
     PaymentMethod.findAll({ where: tenantWhere(companyId, { isActive: true }), attributes: ['id', 'name', 'type'], order: [['sortOrder', 'ASC'], ['name', 'ASC']] }),
     FinancialAccount.findAll({ where: tenantWhere(companyId, { isActive: true }), attributes: ['id', 'name', 'type', 'currencyCode', 'openingDate'], order: [['name', 'ASC']] }),
@@ -118,6 +126,8 @@ async function financeLookups(companyId) {
     projects: projects.map(project),
     incomeCategories: categories.filter((c) => c.type === 'income').map(category),
     expenseCategories: categories.filter((c) => c.type === 'expense').map(category),
+    // Categorías de gastos personales (Fase 31): solo con finance.personal.
+    ...(canSeePersonal ? { personalCategories: categories.filter((c) => c.type === 'personal').map(category) } : {}),
     paymentMethods: paymentMethods.map((m) => ({ id: m.id, name: m.name, type: m.type })),
     accounts: accounts.map((a) => ({ id: a.id, name: a.name, type: a.type, currencyCode: a.currencyCode, openingDate: a.openingDate })),
     servers: servers.map(server),
@@ -135,7 +145,7 @@ async function infrastructureLookups(companyId) {
     crmLookups(companyId),
     Vendor.findAll({ where: tenantWhere(companyId), attributes: ['id', 'name', 'tradeName', 'archivedAt'], order: [['name', 'ASC']] }),
     Client.findAll({ where: tenantWhere(companyId), attributes: ['id', 'name', 'tradeName', 'archivedAt'], order: [['name', 'ASC']] }),
-    Project.findAll({ where: tenantWhere(companyId), attributes: ['id', 'code', 'name', 'clientId', 'archivedAt'], order: [['code', 'DESC']] }),
+    projectsWithBuyers(companyId, tenantWhere(companyId)),
     serverRows(companyId),
     Domain.findAll({ where: tenantWhere(companyId), attributes: ['id', 'name', 'status'], order: [['name', 'ASC']] }),
   ]);
@@ -152,7 +162,7 @@ async function infrastructureLookups(companyId) {
 
 /**
  * Listas para los formularios de Contratos (Fase 17, tarea 17.4): clientes y
- * proyectos (con su marca de archivado y el cliente del proyecto), usuarios
+ * proyectos (con su marca de archivado y sus compradores), usuarios
  * activos (responsables), categorías activas de ingreso y monedas activas.
  * Quien gestiona contratos (Comercial) no necesita permisos de Finanzas.
  */
@@ -160,7 +170,7 @@ async function contractLookups(companyId) {
   const [{ baseCurrency, currencies, users }, clients, projects, categories] = await Promise.all([
     crmLookups(companyId),
     Client.findAll({ where: tenantWhere(companyId), attributes: ['id', 'name', 'tradeName', 'archivedAt'], order: [['name', 'ASC']] }),
-    Project.findAll({ where: tenantWhere(companyId), attributes: ['id', 'code', 'name', 'clientId', 'archivedAt'], order: [['code', 'DESC']] }),
+    projectsWithBuyers(companyId, tenantWhere(companyId)),
     Category.findAll({ where: tenantWhere(companyId, { isActive: true, type: 'income' }), attributes: ['id', 'name', 'parentId'], order: [['name', 'ASC']] }),
   ]);
   return {
@@ -231,7 +241,7 @@ async function documentLookups(companyId, actor) {
   const scope = await resolveScope(companyId, actor);
   const [clients, projects, contracts] = await Promise.all([
     actor.can.clients ? Client.findAll({ where: tenantWhere(companyId, { archivedAt: null }), attributes: ['id', 'name'], order: [['name', 'ASC']] }) : [],
-    Project.findAll({ where: applyScope(tenantWhere(companyId, { archivedAt: null }), companyId, scope), attributes: ['id', 'code', 'name', 'clientId'], order: [['code', 'DESC']] }),
+    projectsWithBuyers(companyId, applyScope(tenantWhere(companyId, { archivedAt: null }), companyId, scope)),
     actor.can.contracts
       ? require('../api/models').Contract.findAll({ where: tenantWhere(companyId, { status: { [Op.ne]: 'cancelled' } }), attributes: ['id', 'code', 'title', 'clientId', 'projectId'], order: [['code', 'DESC']] })
       : [],
@@ -241,7 +251,7 @@ async function documentLookups(companyId, actor) {
     allowedExtensions: Object.keys(ALLOWED_FILE_TYPES),
     maxUploadMb: Math.round(config.storage.maxUploadBytes / (1024 * 1024)),
     clients: clients.map((c) => ({ id: c.id, name: c.name })),
-    projects: projects.map((p) => ({ id: p.id, code: p.code, name: p.name, clientId: p.clientId })),
+    projects: projects.map((p) => ({ id: p.id, code: p.code, name: p.name, clientIds: p.clientIds })),
     contracts: contracts.map((c) => ({ id: c.id, code: c.code, title: c.title, clientId: c.clientId, projectId: c.projectId })),
   };
 }
@@ -323,7 +333,7 @@ async function reportLookups(companyId, actor) {
   const financial = actor.can('reports.financial');
   const scope = await resolveScope(companyId, { canSeeAll: actor.canSeeAll, userId: actor.userId });
   const [projects, clients, vendors, categories, employees] = await Promise.all([
-    Project.findAll({ where: applyScope(tenantWhere(companyId), companyId, scope), attributes: ['id', 'code', 'name', 'clientId', 'archivedAt'], order: [['code', 'DESC']] }),
+    projectsWithBuyers(companyId, applyScope(tenantWhere(companyId), companyId, scope)),
     financial ? Client.findAll({ where: tenantWhere(companyId), attributes: ['id', 'name', 'tradeName', 'archivedAt'], order: [['name', 'ASC']] }) : null,
     financial ? Vendor.findAll({ where: tenantWhere(companyId), attributes: ['id', 'name', 'tradeName', 'archivedAt'], order: [['name', 'ASC']] }) : null,
     financial ? Category.findAll({ where: tenantWhere(companyId), attributes: ['id', 'name', 'type', 'parentId', 'isActive'], order: [['name', 'ASC']] }) : null,

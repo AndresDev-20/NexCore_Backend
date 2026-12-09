@@ -15,6 +15,7 @@ const {
 } = require('../src/api/models');
 const { todayIn, addDays } = require('../src/utils/dates');
 const { createTestUser, removeTestUsers } = require('./helpers/users');
+const { sellProject, removeSales } = require('./helpers/sales');
 
 const trackedUsers = [];
 const customRoleIds = [];
@@ -64,6 +65,7 @@ after(async () => {
   await Payment.destroy({ where: { companyId: companyIds } });
   await FinancialAccount.destroy({ where: { companyId: companyIds } });
   await Receivable.destroy({ where: { companyId: companyIds } });
+  await removeSales({ companyId: companyIds });
   await Project.destroy({ where: { companyId: companyIds } });
   await Client.destroy({ where: { companyId: companyIds } });
   await CompanySequence.destroy({ where: { companyId: companyIds } });
@@ -136,17 +138,20 @@ describe('Cuentas por cobrar: borradores', () => {
     await err({ categoryId: expense.id }, 'categoryId');
     await err({ currencyCode: 'JPY' }, 'currencyCode');
 
-    const otherClientProject = await Project.create({
-      companyId: nexoon.id, code: `T-${randomUUID().slice(0, 6)}`, name: 'De otro', category: 'other', currencyCode: 'COP', clientId: (await newClient()).id,
-    });
+    // Fase 32: el cliente debe haber comprado el proyecto (venta no cancelada).
+    const otherClientProject = await Project.create({ companyId: nexoon.id, code: `T-${randomUUID().slice(0, 6)}`, name: 'De otro', category: 'other', currencyCode: 'COP' });
+    await sellProject(otherClientProject, (await newClient()).id);
     await err({ projectId: otherClientProject.id }, 'projectId');
 
-    const ownProject = await Project.create({
-      companyId: nexoon.id, code: `T-${randomUUID().slice(0, 6)}`, name: 'Propio', category: 'other', currencyCode: 'COP', clientId: client.id,
-    });
+    const ownProject = await Project.create({ companyId: nexoon.id, code: `T-${randomUUID().slice(0, 6)}`, name: 'Propio', category: 'other', currencyCode: 'COP' });
+    await sellProject(ownProject, client.id);
     const internal = await Project.create({ companyId: nexoon.id, code: `T-${randomUUID().slice(0, 6)}`, name: 'Interno', category: 'other', currencyCode: 'COP' });
     assert.equal((await api('post', '/receivables').send({ ...ok, projectId: ownProject.id })).body.data.project.id, ownProject.id);
-    assert.equal((await api('post', '/receivables').send({ ...ok, projectId: internal.id })).status, 201);
+    await err({ projectId: internal.id }, 'projectId');
+    // Una venta cancelada ya no habilita al cliente.
+    const cancelled = await Project.create({ companyId: nexoon.id, code: `T-${randomUUID().slice(0, 6)}`, name: 'Cancelado', category: 'other', currencyCode: 'COP' });
+    await sellProject(cancelled, client.id, { status: 'cancelled' });
+    await err({ projectId: cancelled.id }, 'projectId');
   });
 
   it('edita el borrador recalculando el total y lo elimina con auditoría', async () => {

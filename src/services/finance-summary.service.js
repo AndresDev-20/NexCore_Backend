@@ -14,8 +14,13 @@
  *   ingreso ni gasto de Nexoon).
  * - RECIBIDO / PAGADO: dinero que realmente entró de clientes / salió a
  *   proveedores en el período (por fecha del pago, en moneda base a la tasa del
- *   pago; las anulaciones restan en su fecha). FLUJO DE CAJA = recibido − pagado.
- *   Los traslados son dinero propio: no son flujo con terceros.
+ *   pago; las anulaciones restan en su fecha).
+ * - RETIROS DEL DUEÑO (Fase 31): gastos personales pagados con dinero de una
+ *   cuenta. Bajan el saldo y el flujo de caja, pero NO son gasto del negocio:
+ *   no cambian el causado ni la utilidad. Anular crea un compensatorio en la
+ *   fecha de la anulación (como los traslados).
+ * - FLUJO DE CAJA = recibido − pagado − retiros del dueño. Los traslados son
+ *   dinero propio entre cuentas: no son flujo.
  * - PENDIENTE: saldo hoy de los documentos abiertos (a la tasa de emisión).
  *
  * Es un control gerencial: no reemplaza la contabilidad oficial.
@@ -62,6 +67,9 @@ async function netMovementsUntil(companyId, date, accountIds = null, transaction
        UNION ALL
        SELECT from_account_id, -amount_from FROM account_transfers
         WHERE company_id = :companyId AND transfer_date <= :date ${accountFilter('from_account_id')}
+       UNION ALL
+       SELECT financial_account_id, CASE WHEN kind = 'withdrawal' THEN -amount ELSE amount END FROM owner_withdrawals
+        WHERE company_id = :companyId AND withdrawal_date <= :date ${accountFilter('financial_account_id')}
      ) movements
      GROUP BY account_id`,
     { companyId, date, accountIds },
@@ -74,6 +82,12 @@ async function netMovementsUntil(companyId, date, accountIds = null, transaction
 function balanceOf(account, net, date) {
   if (date < account.openingDate) return null;
   return addDecimal(account.openingBalance, net.get(account.id) ?? '0');
+}
+
+/** Saldo de UNA cuenta al cierre de `date` (null antes de su saldo inicial). */
+async function accountBalance(companyId, account, date, transaction) {
+  const net = await netMovementsUntil(companyId, date, [account.id], transaction);
+  return balanceOf(account, net, date);
 }
 
 /**
@@ -113,7 +127,7 @@ async function balances(companyId, { date, includeInactive = false } = {}) {
  * Libro de una cuenta: saldo al iniciar el período, cada movimiento con su
  * saldo acumulado y saldo final. Por defecto, el mes en curso.
  */
-async function movements(companyId, accountId, { dateFrom, dateTo } = {}) {
+async function movements(companyId, accountId, { dateFrom, dateTo } = {}, { canSeePersonal = false } = {}) {
   const account = await findInCompany(FinancialAccount, companyId, accountId, { notFoundMessage: 'Cuenta no encontrada' });
   const currentDay = await today(companyId);
   const to = dateTo ?? currentDay;
@@ -142,6 +156,13 @@ async function movements(companyId, accountId, { dateFrom, dateTo } = {}) {
        SELECT t.id, 'transfer', t.kind, 'outgoing', t.status, t.code, t.transfer_date, -t.amount_from, o.name, t.reference, t.created_at
          FROM account_transfers t JOIN financial_accounts o ON o.id = t.to_account_id
         WHERE t.company_id = :companyId AND t.from_account_id = :accountId AND t.transfer_date BETWEEN :start AND :to
+       UNION ALL
+       SELECT w.id, 'withdrawal', w.kind, CASE WHEN w.kind = 'withdrawal' THEN 'outgoing' ELSE 'incoming' END, w.status,
+              COALESCE(w.code, o.code), w.withdrawal_date,
+              CASE WHEN w.kind = 'withdrawal' THEN -w.amount ELSE w.amount END,
+              'Retiro del dueño', ${canSeePersonal ? 'w.description' : 'NULL'}, w.created_at
+         FROM owner_withdrawals w LEFT JOIN owner_withdrawals o ON o.id = w.reverses_withdrawal_id
+        WHERE w.company_id = :companyId AND w.financial_account_id = :accountId AND w.withdrawal_date BETWEEN :start AND :to
      ) m
      ORDER BY date ASC, created_at ASC, id ASC
      LIMIT ${MAX_MOVEMENTS + 1}`,
@@ -236,7 +257,9 @@ async function outstanding(table, companyId, currentDay) {
 }
 
 /**
- * Resumen del período en moneda base.
+ * Resumen del período en moneda base. Utilidad (Fase 32) = lo cobrado − lo
+ * pagado, sin IVA (`collected`, `spent`); lo facturado y lo causado se
+ * informan aparte.
  * @param {{ dateFrom?: string, dateTo?: string }} filters (por defecto, el mes en curso)
  * @param {{ periodOnly?: boolean }} options periodOnly: solo las cifras del
  *   período (facturado, causado, recibido, pagado y meses); sin retenciones,
@@ -253,7 +276,7 @@ async function summary(companyId, { dateFrom, dateTo } = {}, { periodOnly = fals
     throw AppError.validation([{ field: 'dateFrom', location: 'query', message: 'El período máximo es de dos años' }]);
   }
 
-  const [invoicedRows, incurredRows, cashRows, withholdingRows, receivablesOpen, payablesOpen, accountBalances] = await Promise.all([
+  const [invoicedRows, incurredRows, cashRows, withdrawalRows, withholdingRows, receivablesOpen, payablesOpen, accountBalances] = await Promise.all([
     documentTotals('receivables', companyId, from, to),
     documentTotals('payables', companyId, from, to),
     // Recibido de clientes y pagado a proveedores (las compensaciones conservan el tercero y restan).
@@ -263,6 +286,15 @@ async function summary(companyId, { dateFrom, dateTo } = {}, { periodOnly = fals
               SUM(CASE WHEN vendor_id IS NOT NULL THEN (CASE WHEN direction = 'outgoing' THEN amount_base ELSE -amount_base END) ELSE 0 END) AS paid
          FROM payments
         WHERE company_id = :companyId AND status IN ${MOVING_PAYMENT_STATUSES} AND payment_date BETWEEN :from AND :to
+        GROUP BY month`,
+      { companyId, from, to }
+    ),
+    // Retiros del dueño (Fase 31): salen de caja sin ser gasto del negocio; los compensatorios restan en su fecha.
+    select(
+      `SELECT DATE_FORMAT(withdrawal_date, '%Y-%m') AS month,
+              SUM(CASE WHEN kind = 'withdrawal' THEN amount_base ELSE -amount_base END) AS withdrawals
+         FROM owner_withdrawals
+        WHERE company_id = :companyId AND withdrawal_date BETWEEN :from AND :to
         GROUP BY month`,
       { companyId, from, to }
     ),
@@ -282,23 +314,37 @@ async function summary(companyId, { dateFrom, dateTo } = {}, { periodOnly = fals
     periodOnly ? null : outstanding('payables', companyId, currentDay),
     periodOnly ? null : balances(companyId, { date: to }),
   ]);
+  // Fase 32 (32.2): utilidad = lo cobrado − lo pagado, sin IVA (cash-profit.service).
+  const cashProfit = require('./cash-profit.service');
+  const [incomeAdjustments, expenseAdjustments] = await Promise.all([
+    cashProfit.adjustmentsByMonth(companyId, 'income', { from, to }),
+    cashProfit.adjustmentsByMonth(companyId, 'expense', { from, to }),
+  ]);
 
-  const months = monthsBetween(from, to).map((month) => ({ month, invoiced: '0.00', incurred: '0.00', profit: '0.00', received: '0.00', paid: '0.00', netCashFlow: '0.00' }));
+  const months = monthsBetween(from, to).map((month) => ({
+    month, invoiced: '0.00', incurred: '0.00', collected: '0.00', spent: '0.00', profit: '0.00', received: '0.00', paid: '0.00', withdrawals: '0.00', netCashFlow: '0.00',
+  }));
   const byMonth = new Map(months.map((m) => [m.month, m]));
   const sum = (rows, field) => rows.reduce((acc, r) => addDecimal(acc, money(r[field])), '0.00');
 
   for (const r of invoicedRows) byMonth.get(r.month).invoiced = money(r.subtotal);
   for (const r of incurredRows) byMonth.get(r.month).incurred = money(r.subtotal);
   for (const r of cashRows) Object.assign(byMonth.get(r.month), { received: money(r.received), paid: money(r.paid) });
+  for (const r of withdrawalRows) byMonth.get(r.month).withdrawals = money(r.withdrawals);
   for (const m of months) {
-    m.profit = subtractDecimal(m.invoiced, m.incurred);
-    m.netCashFlow = subtractDecimal(m.received, m.paid);
+    m.collected = addDecimal(m.received, incomeAdjustments.get(m.month) ?? '0.00');
+    m.spent = addDecimal(m.paid, expenseAdjustments.get(m.month) ?? '0.00');
+    m.profit = subtractDecimal(m.collected, m.spent);
+    m.netCashFlow = subtractDecimal(subtractDecimal(m.received, m.paid), m.withdrawals);
   }
 
   const invoiced = { documents: invoicedRows.reduce((n, r) => n + Number(r.documents), 0), subtotal: sum(invoicedRows, 'subtotal'), tax: sum(invoicedRows, 'tax'), total: sum(invoicedRows, 'total') };
   const incurred = { documents: incurredRows.reduce((n, r) => n + Number(r.documents), 0), subtotal: sum(incurredRows, 'subtotal'), tax: sum(incurredRows, 'tax'), total: sum(incurredRows, 'total') };
   const received = sum(cashRows, 'received');
   const paid = sum(cashRows, 'paid');
+  const withdrawals = sum(withdrawalRows, 'withdrawals');
+  const collected = months.reduce((acc, m) => addDecimal(acc, m.collected), '0.00');
+  const spent = months.reduce((acc, m) => addDecimal(acc, m.spent), '0.00');
 
   return {
     baseCurrency,
@@ -306,10 +352,14 @@ async function summary(companyId, { dateFrom, dateTo } = {}, { periodOnly = fals
     dateTo: to,
     invoiced,
     incurred,
-    profit: subtractDecimal(invoiced.subtotal, incurred.subtotal),
+    // Lo cobrado y lo pagado sin IVA (con retenciones): la utilidad (Fase 32).
+    collected,
+    spent,
+    profit: subtractDecimal(collected, spent),
     received,
     paid,
-    netCashFlow: subtractDecimal(received, paid),
+    withdrawals,
+    netCashFlow: subtractDecimal(subtractDecimal(received, paid), withdrawals),
     ...(periodOnly
       ? {}
       : {
@@ -441,37 +491,49 @@ async function laborCostsOf(companyId, projectId) {
 }
 
 /**
- * Rentabilidad gerencial de un proyecto (ficha del proyecto): lo facturado
- * (cuentas por cobrar con el proyecto) frente a sus costos, en moneda base a la
- * tasa de emisión:
- * - costos directos: cuentas por pagar con el proyecto;
- * - parte de los servidores: prorrateo de las cuentas por pagar de servidores;
+ * Rentabilidad gerencial de un proyecto (ficha del proyecto). Desde la Fase 32
+ * (32.2) en base a lo COBRADO y lo PAGADO, sin IVA (cash-profit.service):
+ * - cobrado: lo aplicado de los pagos de clientes a sus cuentas por cobrar
+ *   (incluidas las cuotas de sus ventas);
+ * - costos pagados: lo pagado de sus cuentas por pagar y su parte de lo pagado
+ *   de los servidores (reparto vigente en la emisión de cada cuenta);
  * - horas del equipo: costo congelado de las horas registradas (19.4).
- * Margen = subtotal facturado − (costos directos + servidores + horas), sin IVA.
+ * Utilidad = cobrado − (directos pagados + servidores pagados + horas).
+ * `invoiced`, `costs` y `serverCosts` (lo facturado y lo causado) siguen como
+ * referencia: lo pendiente por cobrar y por pagar.
  */
 async function projectSummary(companyId, projectId) {
   const project = await findInCompany(Project, companyId, projectId, { notFoundMessage: 'Proyecto no encontrado' });
   const { baseCurrency } = await currencyService.getBaseCurrency(companyId);
   const currentDay = await today(companyId);
-  const [invoiced, costs, serverCosts, laborCosts] = await Promise.all([
+  const cashProfit = require('./cash-profit.service');
+  const [invoiced, costs, serverCosts, laborCosts, collected, directPaid, serversPaid] = await Promise.all([
     documentTotalsBy('receivables', 'project_id', companyId, project.id, currentDay),
     documentTotalsBy('payables', 'project_id', companyId, project.id, currentDay),
     serverShareOf(companyId, project.id),
     laborCostsOf(companyId, project.id),
+    cashProfit.netBy(companyId, 'income', 'project_id', null, { ids: [project.id] }),
+    cashProfit.netBy(companyId, 'expense', 'project_id', null, { ids: [project.id] }),
+    cashProfit.serverShareByProject(companyId, null, { projectId: project.id }),
   ]);
-  const totalCosts = addDecimal(addDecimal(costs.subtotal, serverCosts.subtotal), laborCosts.subtotal);
-  const margin = subtractDecimal(invoiced.subtotal, totalCosts);
+  const collectedAmount = collected.get(project.id) ?? '0.00';
+  const paidCosts = { direct: directPaid.get(project.id) ?? '0.00', servers: serversPaid.get(project.id) ?? '0.00' };
+  const totalCosts = addDecimal(addDecimal(paidCosts.direct, paidCosts.servers), laborCosts.subtotal);
+  const margin = subtractDecimal(collectedAmount, totalCosts);
   return {
     baseCurrency,
     invoiced,
     costs,
     serverCosts,
     laborCosts,
+    // Fase 32: la utilidad.
+    collected: collectedAmount,
+    paidCosts,
     totalCosts,
     margin,
-    /** Margen ÷ facturado (fracción con 4 decimales, p. ej. "0.6250"); null si no hay nada facturado. */
-    marginRatio: compareDecimal(invoiced.subtotal, '0') > 0 ? divideDecimal(margin, invoiced.subtotal, { resultScale: 4 }) : null,
+    /** Utilidad ÷ cobrado (fracción con 4 decimales, p. ej. "0.6250"); null si no se ha cobrado nada. */
+    marginRatio: compareDecimal(collectedAmount, '0') > 0 ? divideDecimal(margin, collectedAmount, { resultScale: 4 }) : null,
   };
 }
 
-module.exports = { balances, movements, summary, netMovementsUntil, clientSummary, projectSummary };
+module.exports = { balances, accountBalance, movements, summary, netMovementsUntil, clientSummary, projectSummary };

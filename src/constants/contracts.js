@@ -24,8 +24,9 @@ const CONTRACT_TRANSITIONS = {
 const CONTRACT_SEQUENCE = 'contract';
 
 /** Servicios recurrentes (17.2): periodicidad y cuántos meses cubre cada período. */
-const SERVICE_BILLING_CYCLES = ['monthly', 'quarterly', 'semiannual', 'annual'];
-const SERVICE_CYCLE_MONTHS = { monthly: 1, quarterly: 3, semiannual: 6, annual: 12 };
+const SERVICE_BILLING_CYCLES = ['monthly', 'quarterly', 'semiannual', 'annual', 'biennial'];
+/** biennial = cada 2 años (Fase 32: hosting y mantenimiento que se renueva cada 24 meses). */
+const SERVICE_CYCLE_MONTHS = { monthly: 1, quarterly: 3, semiannual: 6, annual: 12, biennial: 24 };
 
 /** active ↔ paused (no se cobra mientras está pausado) → ended (final, con fecha). */
 const RECURRING_SERVICE_STATUSES = ['active', 'paused', 'ended'];

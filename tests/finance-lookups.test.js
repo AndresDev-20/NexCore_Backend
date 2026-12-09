@@ -11,6 +11,7 @@ const request = require('supertest');
 const app = require('../src/app');
 const { sequelize, Company, Client, Vendor, FinancialAccount, Project, Server, Domain } = require('../src/api/models');
 const { createTestUser, removeTestUsers } = require('./helpers/users');
+const { sellProject, removeSales } = require('./helpers/sales');
 
 const trackedUsers = [];
 const tokens = {};
@@ -37,7 +38,8 @@ before(async () => {
   rows.active = await FinancialAccount.create({ companyId: nexoon.id, name: `Activa ${randomUUID().slice(0, 4)}`, type: 'bank', currencyCode: 'COP', openingDate: '2026-01-01' });
   rows.inactive = await FinancialAccount.create({ companyId: nexoon.id, name: `Inactiva ${randomUUID().slice(0, 4)}`, type: 'cash', currencyCode: 'COP', openingDate: '2026-01-01', isActive: false });
   rows.foreignVendor = await Vendor.create({ companyId: other.id, name: 'Proveedor ajeno' });
-  rows.project = await Project.create({ companyId: nexoon.id, code: `L-${randomUUID().slice(0, 6)}`, name: 'Proyecto lookup', category: 'other', currencyCode: 'COP', clientId: rows.client.id });
+  rows.project = await Project.create({ companyId: nexoon.id, code: `L-${randomUUID().slice(0, 6)}`, name: 'Proyecto lookup', category: 'other', currencyCode: 'COP' });
+  await sellProject(rows.project, rows.client.id);
   rows.server = await Server.create({
     companyId: nexoon.id, name: `VPS lookup ${randomUUID().slice(0, 4)}`, kind: 'vps', ipAddress: '10.0.0.9', contractPrice: '50000', currencyCode: 'COP', billingCycle: 'monthly',
   });
@@ -48,6 +50,7 @@ before(async () => {
 after(async () => {
   await Domain.destroy({ where: { id: rows.domain.id } });
   await Server.destroy({ where: { id: [rows.server.id, rows.foreignServer.id] } });
+  await removeSales({ projectId: rows.project.id });
   await Project.destroy({ where: { id: rows.project.id } });
   await FinancialAccount.destroy({ where: { id: [rows.active.id, rows.inactive.id] } });
   await Vendor.destroy({ where: { id: [rows.vendor.id, rows.foreignVendor.id] } });
@@ -103,7 +106,7 @@ describe('Tarea 16.1 — GET /lookups/infrastructure', () => {
     assert.ok(!data.vendors.some((v) => v.id === rows.foreignVendor.id));
     assert.equal(data.clients.find((c) => c.id === rows.client.id).isArchived, true);
     assert.deepEqual(data.projects.find((p) => p.id === rows.project.id), {
-      id: rows.project.id, code: rows.project.code, name: 'Proyecto lookup', clientId: rows.client.id, isArchived: false,
+      id: rows.project.id, code: rows.project.code, name: 'Proyecto lookup', clientIds: [rows.client.id], isArchived: false,
     });
     // Sin IP ni precio, aunque el servidor los tenga.
     assert.deepEqual(Object.keys(data.servers.find((x) => x.id === rows.server.id)).sort(), ['cancelledOn', 'id', 'name', 'status']);

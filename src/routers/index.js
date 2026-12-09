@@ -39,6 +39,8 @@ const productsRouter = require('./products.router');
 const installationsRouter = require('./installations.router');
 const integrationsRouter = require('./integrations.router');
 const monitoringRouter = require('./monitoring.router');
+const ownerWithdrawalsRouter = require('./owner-withdrawals.router');
+const projectSalesRouter = require('./project-sales.router');
 const licensesRouter = require('./licenses.router');
 const dashboardRouter = require('./dashboard.router');
 const reportsRouter = require('./reports.router');
@@ -76,6 +78,10 @@ router.use('/payables/paid', paidExpenseRouter);
 router.use('/payables', payablesRouter);
 router.use('/payments', paymentsRouter);
 router.use('/account-transfers', transfersRouter);
+// Gastos personales: retiros del dueño (Fase 31).
+router.use('/owner-withdrawals', ownerWithdrawalsRouter);
+// Fase 32: ventas de proyectos a varios clientes.
+router.use('/project-sales', projectSalesRouter);
 router.use('/finance', financeRouter);
 router.use('/servers', serversRouter);
 router.use('/contracts', contractsRouter);

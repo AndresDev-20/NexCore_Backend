@@ -21,6 +21,24 @@ const money = (value) => normalizeDecimal(value ?? '0', 2);
 const select = (sql, replacements) => sequelize.query(sql, { replacements, type: QueryTypes.SELECT });
 const sum = (rows, key) => rows.reduce((acc, r) => addDecimal(acc, r[key]), '0.00');
 
+/** Reparte un importe en n partes iguales al centavo (el residuo, en las primeras). */
+function splitEqually(amount, n) {
+  const units = BigInt(money(amount).replace('.', ''));
+  const base = units / BigInt(n);
+  let rest = units - base * BigInt(n);
+  const negative = rest < 0n;
+  return Array.from({ length: n }, () => {
+    let part = base;
+    if (rest !== 0n) {
+      part += negative ? -1n : 1n;
+      rest += negative ? 1n : -1n;
+    }
+    const sign = part < 0n ? '-' : '';
+    const abs = part < 0n ? -part : part;
+    return `${sign}${abs / 100n}.${String(abs % 100n).padStart(2, '0')}`;
+  });
+}
+
 const PROJECT_STATUSES = {
   idea: 'Idea',
   quotation: 'Cotización',
@@ -34,10 +52,11 @@ const PROJECT_STATUSES = {
   cancelled: 'Cancelado',
 };
 
-const CYCLES = { monthly: 'Mensual', quarterly: 'Trimestral', semiannual: 'Semestral', annual: 'Anual' };
+const CYCLES = { monthly: 'Mensual', quarterly: 'Trimestral', semiannual: 'Semestral', annual: 'Anual', biennial: 'Cada 2 años' };
 
 const PROFIT_COLUMNS = [
   { key: 'invoiced', label: 'Facturado (sin IVA)', type: 'money' },
+  { key: 'collected', label: 'Cobrado (sin IVA)', type: 'money' },
   { key: 'direct', label: 'Costos directos', type: 'money' },
   { key: 'servers', label: 'Servidores', type: 'money' },
   { key: 'labor', label: 'Horas del equipo', type: 'money' },
@@ -49,16 +68,16 @@ const PROFIT_COLUMNS = [
 /** Totales de columnas de rentabilidad (el margen se recalcula sobre los totales, no se promedia). */
 function profitTotals(rows, extra = {}) {
   const totals = { ...extra };
-  for (const key of ['invoiced', 'direct', 'servers', 'labor', 'totalCosts', 'margin']) totals[key] = sum(rows, key);
-  totals.marginRatio = profitability.ratio(totals.margin, totals.invoiced);
+  for (const key of ['invoiced', 'collected', 'direct', 'servers', 'labor', 'totalCosts', 'margin']) totals[key] = sum(rows, key);
+  totals.marginRatio = profitability.ratio(totals.margin, totals.collected);
   return totals;
 }
 
 const byMarginDesc = (a, b) => compareDecimal(b.margin, a.margin) || a.group.localeCompare(b.group);
 
 const PROFIT_NOTES = [
-  'Utilidad = facturado − (costos directos + parte de los servidores + horas del equipo), sin IVA, en moneda base a la tasa de emisión. Las mismas reglas que la ficha del proyecto.',
-  'Cada cifra cuenta por su fecha: emisión de las cuentas y fecha de trabajo de las horas. Los gastos generales de Nexoon (sin proyecto) no se reparten.',
+  'Utilidad = lo cobrado − (lo pagado de costos directos + parte de lo pagado de los servidores + horas del equipo), sin IVA, en moneda base a la tasa de cada pago. Las mismas reglas que la ficha del proyecto. Lo facturado se muestra como referencia.',
+  'Cada cifra cuenta por su fecha: fecha del pago (un pago anulado resta en la fecha de su anulación) y fecha de trabajo de las horas. Los gastos generales de Nexoon (sin proyecto) no se reparten.',
 ];
 
 /* ------------------------- rentabilidad por proyecto ------------------------- */
@@ -70,25 +89,25 @@ async function clientNames(companyId, ids) {
   return new Map(rows.map((r) => [r.id, r.name]));
 }
 
-const flatten = (p) => ({ invoiced: p.invoiced, direct: p.costs.direct, servers: p.costs.servers, labor: p.costs.labor, totalCosts: p.totalCosts, margin: p.margin, marginRatio: p.marginRatio });
+const flatten = (p) => ({ invoiced: p.invoiced, collected: p.collected, direct: p.costs.direct, servers: p.costs.servers, labor: p.costs.labor, totalCosts: p.totalCosts, margin: p.margin, marginRatio: p.marginRatio });
 
 const projectProfitability = {
   key: 'project-profitability',
   title: 'Rentabilidad por proyecto',
-  description: 'Facturado, costos (directos, servidores y horas) y utilidad de cada proyecto en el período.',
+  description: 'Lo cobrado, los costos pagados (directos, servidores) y las horas, y la utilidad de cada proyecto en el período.',
   category: 'financial',
   permission: ['reports.financial', 'projects.financial'],
   filters: ['dateFrom', 'dateTo', 'clientId', 'projectId'],
   async run(companyId, filters) {
     let projects = (await profitability.projectFigures(companyId, { from: filters.dateFrom, to: filters.dateTo })).filter(profitability.hasActivity);
-    if (filters.clientId) projects = projects.filter((p) => p.clientId === filters.clientId);
+    if (filters.clientId) projects = projects.filter((p) => p.clients.some((c) => c.id === filters.clientId));
     if (filters.projectId) projects = projects.filter((p) => p.id === filters.projectId);
-    const names = await clientNames(companyId, projects.map((p) => p.clientId));
     const rows = projects
       .map((p) => ({
         id: p.id,
         group: `${p.code} · ${p.name}`,
-        client: names.get(p.clientId) ?? 'Sin cliente',
+        // Fase 32: un proyecto puede tener varios compradores.
+        client: p.clients.length ? p.clients.map((c) => c.name).join(', ') : 'Sin cliente',
         status: `${PROJECT_STATUSES[p.status] ?? p.status}${p.archived ? ' (archivado)' : ''}`,
         ...flatten(p),
       }))
@@ -102,7 +121,7 @@ const projectProfitability = {
       ],
       rows,
       totals: profitTotals(rows, { group: 'Total' }),
-      notes: [...PROFIT_NOTES, 'Solo aparecen los proyectos con facturación o costos en el período (también los archivados).'],
+      notes: [...PROFIT_NOTES, 'Solo aparecen los proyectos con facturación, cobros o costos en el período (también los archivados).'],
     };
   },
 };
@@ -112,14 +131,15 @@ const projectProfitability = {
 const clientProfitability = {
   key: 'client-profitability',
   title: 'Rentabilidad por cliente',
-  description: 'Lo facturado a cada cliente frente a los costos de sus proyectos en el período.',
+  description: 'Lo cobrado a cada cliente frente a los costos de los proyectos que compró en el período.',
   category: 'financial',
   permission: ['reports.financial', 'projects.financial'],
   filters: ['dateFrom', 'dateTo', 'clientId'],
   async run(companyId, filters) {
-    const [projects, invoicedRows] = await Promise.all([
-      profitability.projectFigures(companyId, { from: filters.dateFrom, to: filters.dateTo }),
-      // Todo lo facturado al cliente, tenga o no proyecto.
+    const range = { from: filters.dateFrom, to: filters.dateTo };
+    const [projects, invoicedRows, collected] = await Promise.all([
+      profitability.projectFigures(companyId, range),
+      // Todo lo facturado al cliente, tenga o no proyecto (informativo).
       select(
         `SELECT client_id AS clientId, SUM(ROUND(subtotal * exchange_rate, 2)) AS amount
            FROM receivables
@@ -127,30 +147,42 @@ const clientProfitability = {
           GROUP BY client_id`,
         { companyId, from: filters.dateFrom, to: filters.dateTo }
       ),
+      // Fase 32: lo cobrado a cada cliente, sin IVA (también saldos a favor).
+      require('./cash-profit.service').collectedByClient(companyId, range),
     ]);
 
     const rowsById = new Map();
     const row = (clientId) => {
       const key = clientId ?? 'none';
       if (!rowsById.has(key)) {
-        rowsById.set(key, { id: clientId, projects: 0, invoiced: '0.00', direct: '0.00', servers: '0.00', labor: '0.00', totalCosts: '0.00' });
+        rowsById.set(key, { id: clientId, projects: 0, invoiced: '0.00', collected: '0.00', direct: '0.00', servers: '0.00', labor: '0.00', totalCosts: '0.00' });
       }
       return rowsById.get(key);
     };
     for (const r of invoicedRows) row(r.clientId).invoiced = money(r.amount);
+    for (const [clientId, amount] of collected) row(clientId).collected = amount;
+    // Los costos de un proyecto se reparten en partes iguales entre sus compradores (también un regalo).
     for (const p of projects.filter(profitability.hasActivity)) {
-      const target = row(p.clientId);
-      target.projects += 1;
-      target.direct = addDecimal(target.direct, p.costs.direct);
-      target.servers = addDecimal(target.servers, p.costs.servers);
-      target.labor = addDecimal(target.labor, p.costs.labor);
-      target.totalCosts = addDecimal(target.totalCosts, p.totalCosts);
+      const buyers = p.clients.length ? p.clients.map((c) => c.id) : [null];
+      const shares = {
+        direct: splitEqually(p.costs.direct, buyers.length),
+        servers: splitEqually(p.costs.servers, buyers.length),
+        labor: splitEqually(p.costs.labor, buyers.length),
+      };
+      buyers.forEach((clientId, index) => {
+        const target = row(clientId);
+        target.projects += 1;
+        target.direct = addDecimal(target.direct, shares.direct[index]);
+        target.servers = addDecimal(target.servers, shares.servers[index]);
+        target.labor = addDecimal(target.labor, shares.labor[index]);
+        target.totalCosts = addDecimal(addDecimal(addDecimal(target.totalCosts, shares.direct[index]), shares.servers[index]), shares.labor[index]);
+      });
     }
 
     const names = await clientNames(companyId, [...rowsById.values()].map((r) => r.id));
     let rows = [...rowsById.values()].map((r) => {
-      const margin = subtractDecimal(r.invoiced, r.totalCosts);
-      return { ...r, group: r.id ? names.get(r.id) ?? 'Cliente' : 'Sin cliente', margin, marginRatio: profitability.ratio(margin, r.invoiced) };
+      const margin = subtractDecimal(r.collected, r.totalCosts);
+      return { ...r, group: r.id ? names.get(r.id) ?? 'Cliente' : 'Sin cliente', margin, marginRatio: profitability.ratio(margin, r.collected) };
     });
     if (filters.clientId) rows = rows.filter((r) => r.id === filters.clientId);
     rows.sort(byMarginDesc);
@@ -164,9 +196,9 @@ const clientProfitability = {
       rows,
       totals: profitTotals(rows, { group: 'Total', projects: rows.reduce((n, r) => n + r.projects, 0) }),
       notes: [
-        'Facturado: todo lo facturado al cliente en el período, con o sin proyecto. Costos: los de sus proyectos (directos, parte de los servidores y horas).',
+        'Cobrado: todo lo que pagó el cliente en el período, sin IVA, con o sin proyecto (también los saldos a favor). Costos: los de los proyectos que compró; si un proyecto tiene varios compradores, sus costos se reparten en partes iguales entre ellos (también un regalo).',
         ...PROFIT_NOTES.slice(1),
-        '«Sin cliente» reúne los costos de proyectos internos o sin cliente asignado.',
+        '«Sin cliente» reúne los costos de proyectos que nadie ha comprado (internos o en desarrollo).',
       ],
     };
   },

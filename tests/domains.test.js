@@ -16,6 +16,7 @@ const {
 const { addDays } = require('../src/utils/dates');
 const { today } = require('../src/services/finance-document.helpers');
 const { createTestUser, removeTestUsers } = require('./helpers/users');
+const { sellProject, removeSales } = require('./helpers/sales');
 
 const trackedUsers = [];
 const customRoleIds = [];
@@ -56,6 +57,7 @@ after(async () => {
   await InfrastructureService.destroy({ where: { companyId: companyIds } });
   await Domain.destroy({ where: { companyId: companyIds } });
   await Server.destroy({ where: { companyId: companyIds } });
+  await removeSales({ companyId: companyIds });
   await Project.destroy({ where: { companyId: companyIds } });
   await Client.destroy({ where: { companyId: companyIds }, force: true });
   await Vendor.destroy({ where: { companyId: companyIds } });
@@ -75,8 +77,12 @@ const api = (method, path, who = 'admin') =>
 
 const unique = () => randomUUID().slice(0, 8);
 const newClient = (extra = {}) => Client.create({ companyId: nexoon.id, type: 'company', name: `Cliente ${unique()}`, status: 'client', ...extra });
-const newProject = (extra = {}) =>
-  Project.create({ companyId: nexoon.id, code: `T-${unique()}`, name: 'Proyecto', category: 'other', currencyCode: 'COP', ...extra });
+/** Fase 32: `clientId` = el cliente que compró el proyecto (se registra la venta). */
+async function newProject({ clientId, ...extra } = {}) {
+  const project = await Project.create({ companyId: nexoon.id, code: `T-${unique()}`, name: 'Proyecto', category: 'other', currencyCode: 'COP', ...extra });
+  if (clientId) await sellProject(project, clientId);
+  return project;
+}
 
 async function newDomain(extra = {}, who = 'admin') {
   const res = await api('post', '/domains', who).send({ name: `d${unique()}.co`, ...extra });
@@ -123,7 +129,7 @@ describe('Dominios', () => {
     assert.equal(asPm.body.data.billingCycle, undefined);
     assert.equal((await api('get', '/domains', 'sales')).status, 403);
 
-    // Nombre repetido (sin importar mayúsculas) → 409; cliente distinto al del proyecto → 422.
+    // Nombre repetido (sin importar mayúsculas) → 409; un cliente que no compró el proyecto → 422.
     assert.equal((await api('post', '/domains').send({ name: name.toUpperCase() })).status, 409);
     const other = await newClient();
     const mismatch = await api('post', '/domains').send({ name: `x${unique()}.co`, projectId: project.id, clientId: other.id });

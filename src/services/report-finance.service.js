@@ -266,26 +266,27 @@ const expenses = {
 
 /* ------------------------------ flujo de caja ------------------------------ */
 
-/** Por mes: recibido, pagado, flujo neto y acumulado (las cifras del resumen financiero). */
+/** Por mes: recibido, pagado, retiros del dueño, flujo neto y acumulado (las cifras del resumen financiero). */
 async function cashflowByMonth(companyId, filters) {
   const summary = await financeSummary.summary(companyId, { dateFrom: filters.dateFrom, dateTo: filters.dateTo }, { periodOnly: true });
   let cumulative = '0.00';
   const rows = summary.months.map((m) => {
     cumulative = addDecimal(cumulative, m.netCashFlow);
-    return { id: m.month, group: m.month, received: m.received, paid: m.paid, netCashFlow: m.netCashFlow, cumulative };
+    return { id: m.month, group: m.month, received: m.received, paid: m.paid, withdrawals: m.withdrawals, netCashFlow: m.netCashFlow, cumulative };
   });
   return {
     columns: [
       { key: 'group', label: 'Mes', type: 'month' },
       { key: 'received', label: 'Recibido de clientes', type: 'money' },
       { key: 'paid', label: 'Pagado a proveedores', type: 'money' },
+      { key: 'withdrawals', label: 'Retiros del dueño', type: 'money' },
       { key: 'netCashFlow', label: 'Flujo neto', type: 'money' },
       { key: 'cumulative', label: 'Flujo acumulado', type: 'money' },
     ],
     rows,
-    totals: { group: 'Total', received: summary.received, paid: summary.paid, netCashFlow: summary.netCashFlow, cumulative: summary.netCashFlow },
+    totals: { group: 'Total', received: summary.received, paid: summary.paid, withdrawals: summary.withdrawals, netCashFlow: summary.netCashFlow, cumulative: summary.netCashFlow },
     notes: [
-      'Dinero que entró de clientes y salió a proveedores, por fecha del pago, en moneda base a la tasa de cada pago. Los traslados entre cuentas propias no son flujo.',
+      'Dinero que entró de clientes y salió a proveedores, por fecha del pago, en moneda base a la tasa de cada pago. Los retiros del dueño (gastos personales) también son salidas de caja, pero no gastos del negocio. Los traslados entre cuentas propias no son flujo.',
       'El flujo no es la utilidad: una factura emitida no es dinero recibido.',
     ],
   };

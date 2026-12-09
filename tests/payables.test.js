@@ -178,6 +178,20 @@ describe('Cuentas por pagar', () => {
     assert.ok(await AuditLog.findOne({ where: { entityId: late.id, action: 'payable.voided' } }));
   });
 
+  it('status=incurred lista solo las causadas: sin borradores ni anuladas (Fase 31)', async () => {
+    const vendor = await newVendor();
+    await draft({ vendorId: vendor.id });
+    const issued = await draft({ vendorId: vendor.id });
+    await api('post', `/payables/${issued.id}/issue`).send({});
+    const voided = await draft({ vendorId: vendor.id });
+    await api('post', `/payables/${voided.id}/issue`).send({});
+    await api('post', `/payables/${voided.id}/void`, 'owner').send({ reason: 'Prueba' });
+
+    const res = await api('get', `/payables?vendorId=${vendor.id}&status=incurred`);
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.data.map((d) => d.id), [issued.id]);
+  });
+
   it('permisos y aislamiento entre empresas', async () => {
     assert.equal((await api('get', '/payables', 'developer')).status, 403);
 
