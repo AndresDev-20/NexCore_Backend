@@ -9,7 +9,8 @@
  * - por lote (directo + su parte de lo de toda la finca, según árboles), por
  *   labor, por origen del dinero (cuánto puso Nexoon) y por mes;
  * - el lote que primero llega a cosecha, las próximas labores del plan y las
- *   últimas inversiones.
+ *   últimas inversiones;
+ * - Fase 35: cosecha, bodega, ventas y ganancia (coffee-results.service).
  */
 const { Op, QueryTypes } = require('sequelize');
 const { sequelize, CoffeeLot, FinancialAccount } = require('../api/models');
@@ -21,6 +22,8 @@ const { lotAge, investedByLot, figuresByLot, money } = require('./coffee-figures
 const carePlans = require('./coffee-care-plan.service');
 const investments = require('./coffee-investment.service');
 const { crmLookups } = require('./lookup.service');
+const { results } = require('./coffee-results.service');
+const { CoffeePicker } = require('../api/models');
 
 /** Meses a mostrar en la gráfica (desde la primera inversión o siembra, con tope). */
 const MAX_CHART_MONTHS = 36;
@@ -35,7 +38,7 @@ function monthsBetween(from, to) {
 
 async function panel(companyId) {
   const currentDay = await today(companyId);
-  const [{ baseCurrency }, lots, invested, byActivity, byFunding, monthly, plans, recent] = await Promise.all([
+  const [{ baseCurrency }, lots, invested, byActivity, byFunding, monthly, plans, recent, harvest] = await Promise.all([
     crmLookups(companyId),
     CoffeeLot.findAll({ where: tenantWhere(companyId), order: [['plantedOn', 'ASC'], ['name', 'ASC']] }),
     investedByLot(companyId),
@@ -56,6 +59,7 @@ async function panel(companyId) {
     ),
     carePlans.list(companyId),
     investments.list(companyId, { limit: 6 }),
+    results(companyId),
   ]);
 
   const figures = figuresByLot(lots, invested);
@@ -119,23 +123,32 @@ async function panel(companyId) {
     months: monthRows,
     nextLabors: plans.slice(0, 8),
     recentInvestments: recent.rows,
+    harvest,
   };
 }
 
-/** Listas para los formularios: lotes no retirados, monedas activas y (con coffee.invest) cuentas activas. */
-async function lookups(companyId, { canInvest = false } = {}) {
-  const [{ baseCurrency, currencies }, lots, accounts] = await Promise.all([
+/**
+ * Listas para los formularios: lotes no retirados, monedas activas, cuentas
+ * activas (con coffee.invest o coffee.sell) y recolectores activos (con
+ * coffee.harvest o coffee.invest).
+ */
+async function lookups(companyId, { canInvest = false, canSell = false, canHarvest = false } = {}) {
+  const withAccounts = canInvest || canSell;
+  const withPickers = canHarvest || canInvest;
+  const [{ baseCurrency, currencies }, lots, accounts, pickers] = await Promise.all([
     crmLookups(companyId),
     CoffeeLot.findAll({ where: tenantWhere(companyId, { status: { [Op.ne]: 'retired' } }), attributes: ['id', 'code', 'name', 'trees', 'status'], order: [['name', 'ASC']] }),
-    canInvest
+    withAccounts
       ? FinancialAccount.findAll({ where: tenantWhere(companyId, { isActive: true }), attributes: ['id', 'name', 'type', 'currencyCode', 'openingDate'], order: [['name', 'ASC']] })
       : [],
+    withPickers ? CoffeePicker.findAll({ where: tenantWhere(companyId, { isActive: true }), attributes: ['id', 'name'], order: [['name', 'ASC']] }) : [],
   ]);
   return {
     baseCurrency,
     currencies,
     lots: lots.map((l) => ({ id: l.id, code: l.code, name: l.name, trees: l.trees, status: l.status })),
-    ...(canInvest ? { accounts: accounts.map((a) => ({ id: a.id, name: a.name, type: a.type, currencyCode: a.currencyCode, openingDate: a.openingDate })) } : {}),
+    ...(withAccounts ? { accounts: accounts.map((a) => ({ id: a.id, name: a.name, type: a.type, currencyCode: a.currencyCode, openingDate: a.openingDate })) } : {}),
+    ...(withPickers ? { pickers: pickers.map((p) => ({ id: p.id, name: p.name })) } : {}),
   };
 }
 

@@ -138,6 +138,12 @@ const PRIVATE_ENTITY_TYPES = {
   coffee_lot: 'coffee.read',
   coffee_investment: 'coffee.read',
   coffee_care_plan: 'coffee.read',
+  coffee_picker: 'coffee.read',
+  coffee_picking_price: 'coffee.read',
+  coffee_weighing: 'coffee.read',
+  coffee_payroll: 'coffee.read',
+  coffee_dry_batch: 'coffee.read',
+  coffee_sale: 'coffee.read',
 };
 
 const allKeys = (values) => (values && typeof values === 'object' ? Object.keys(values) : []);

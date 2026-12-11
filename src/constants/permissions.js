@@ -95,6 +95,8 @@ const PERMISSIONS = [
   { key: 'coffee.read', module: 'coffee', description: 'Ver NexCoffe: lotes, inversiones, plan de labores y su panel' },
   { key: 'coffee.manage', module: 'coffee', description: 'Crear y modificar lotes y el plan de labores de NexCoffe' },
   { key: 'coffee.invest', module: 'coffee', description: 'Registrar y anular inversiones de NexCoffe (puede usar cuentas de Nexoon)' },
+  { key: 'coffee.harvest', module: 'coffee', description: 'Anotar recolectores, pesajes y el precio por kilo de la cosecha de NexCoffe' },
+  { key: 'coffee.sell', module: 'coffee', description: 'Registrar el café seco en bodega y las ventas de NexCoffe (puede usar cuentas de Nexoon)' },
 ];
 
 const ALL_KEYS = PERMISSIONS.map((p) => p.key);
@@ -116,7 +118,7 @@ const SYSTEM_ROLES = [
     slug: 'admin',
     name: 'Administrador',
     description: 'Administra la operación. No modifica la empresa, los roles ni anula registros financieros.',
-    permissions: exclude('company.update', 'roles.manage', 'finance.void', 'finance.personal', 'coffee.read', 'coffee.manage', 'coffee.invest'),
+    permissions: exclude('company.update', 'roles.manage', 'finance.void', 'finance.personal', 'coffee.read', 'coffee.manage', 'coffee.invest', 'coffee.harvest', 'coffee.sell'),
   },
   {
     slug: 'finance',

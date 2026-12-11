@@ -115,6 +115,7 @@ async function financeIndicators(companyId, day, { withInfrastructure }) {
     withdrawals: pair(now.withdrawals, before.withdrawals),
     // Fase 34: inversión en NexCoffe desde cuentas de NexCore.
     coffeeInvestments: pair(now.coffeeInvestments, before.coffeeInvestments),
+    coffeeSales: pair(now.coffeeSales, before.coffeeSales),
     netCashFlow: pair(now.netCashFlow, before.netCashFlow),
     receivables: now.receivables,
     payables: now.payables,

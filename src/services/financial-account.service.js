@@ -15,7 +15,7 @@
  */
 const { Op, UniqueConstraintError } = require('sequelize');
 const AppError = require('../utils/AppError');
-const { sequelize, AccountTransfer, CoffeeInvestment, FinancialAccount, OwnerWithdrawal, Payment } = require('../api/models');
+const { sequelize, AccountTransfer, CoffeeInvestment, CoffeePayroll, CoffeeSale, FinancialAccount, OwnerWithdrawal, Payment } = require('../api/models');
 const { tenantWhere, findInCompany } = require('../utils/tenant');
 const { todayIn } = require('../utils/dates');
 const { sameDecimal } = require('../utils/decimal');
@@ -63,12 +63,11 @@ async function hasMovements(companyId, accountId, transaction) {
     transaction,
   });
   if (transfers > 0) return true;
-  // Retiros del dueño (Fase 31) e inversiones de NexCoffe (Fase 34) también mueven el saldo.
-  const [withdrawals, coffee] = await Promise.all([
-    OwnerWithdrawal.count({ where: { companyId, financialAccountId: accountId }, transaction }),
-    CoffeeInvestment.count({ where: { companyId, financialAccountId: accountId }, transaction }),
-  ]);
-  return withdrawals + coffee > 0;
+  // Retiros del dueño (Fase 31) y NexCoffe (inversiones, Fase 34; planillas y ventas, Fase 35) también mueven el saldo.
+  const counts = await Promise.all(
+    [OwnerWithdrawal, CoffeeInvestment, CoffeePayroll, CoffeeSale].map((model) => model.count({ where: { companyId, financialAccountId: accountId }, transaction }))
+  );
+  return counts.some((n) => n > 0);
 }
 
 async function assertOpeningDate(companyId, date, transaction) {

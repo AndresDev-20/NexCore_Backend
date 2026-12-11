@@ -272,7 +272,7 @@ async function cashflowByMonth(companyId, filters) {
   let cumulative = '0.00';
   const rows = summary.months.map((m) => {
     cumulative = addDecimal(cumulative, m.netCashFlow);
-    return { id: m.month, group: m.month, received: m.received, paid: m.paid, withdrawals: m.withdrawals, coffeeInvestments: m.coffeeInvestments, netCashFlow: m.netCashFlow, cumulative };
+    return { id: m.month, group: m.month, received: m.received, paid: m.paid, withdrawals: m.withdrawals, coffeeInvestments: m.coffeeInvestments, coffeeSales: m.coffeeSales, netCashFlow: m.netCashFlow, cumulative };
   });
   return {
     columns: [
@@ -280,14 +280,15 @@ async function cashflowByMonth(companyId, filters) {
       { key: 'received', label: 'Recibido de clientes', type: 'money' },
       { key: 'paid', label: 'Pagado a proveedores', type: 'money' },
       { key: 'withdrawals', label: 'Retiros del dueño', type: 'money' },
-      { key: 'coffeeInvestments', label: 'Inversión NexCoffe', type: 'money' },
+      { key: 'coffeeInvestments', label: 'Salidas a NexCoffe', type: 'money' },
+      { key: 'coffeeSales', label: 'Ventas de café NexCoffe', type: 'money' },
       { key: 'netCashFlow', label: 'Flujo neto', type: 'money' },
       { key: 'cumulative', label: 'Flujo acumulado', type: 'money' },
     ],
     rows,
-    totals: { group: 'Total', received: summary.received, paid: summary.paid, withdrawals: summary.withdrawals, coffeeInvestments: summary.coffeeInvestments, netCashFlow: summary.netCashFlow, cumulative: summary.netCashFlow },
+    totals: { group: 'Total', received: summary.received, paid: summary.paid, withdrawals: summary.withdrawals, coffeeInvestments: summary.coffeeInvestments, coffeeSales: summary.coffeeSales, netCashFlow: summary.netCashFlow, cumulative: summary.netCashFlow },
     notes: [
-      'Dinero que entró de clientes y salió a proveedores, por fecha del pago, en moneda base a la tasa de cada pago. Los retiros del dueño (gastos personales) y la inversión en NexCoffe pagada desde cuentas de NexCore también son salidas de caja, pero no gastos del negocio. Los traslados entre cuentas propias no son flujo.',
+      'Dinero que entró de clientes y salió a proveedores, por fecha del pago, en moneda base a la tasa de cada pago. Los retiros del dueño (gastos personales) y lo que sale hacia NexCoffe desde cuentas de NexCore (inversiones, gastos y pagos a recolectores) también son salidas de caja, pero no gastos del negocio; las ventas de café que entran a esas cuentas son entradas de caja, pero no ingresos del negocio. Los traslados entre cuentas propias no son flujo.',
       'El flujo no es la utilidad: una factura emitida no es dinero recibido.',
     ],
   };
@@ -318,6 +319,12 @@ async function cashflowByAccount(companyId, filters) {
            UNION ALL
            SELECT financial_account_id, CASE WHEN kind = 'investment' THEN -amount ELSE amount END FROM coffee_investments
             WHERE company_id = :companyId AND financial_account_id IS NOT NULL AND investment_date BETWEEN :dateFrom AND :dateTo
+           UNION ALL
+           SELECT financial_account_id, CASE WHEN kind = 'payroll' THEN -amount ELSE amount END FROM coffee_payrolls
+            WHERE company_id = :companyId AND financial_account_id IS NOT NULL AND pay_date BETWEEN :dateFrom AND :dateTo
+           UNION ALL
+           SELECT financial_account_id, CASE WHEN kind = 'sale' THEN amount ELSE -amount END FROM coffee_sales
+            WHERE company_id = :companyId AND financial_account_id IS NOT NULL AND sale_date BETWEEN :dateFrom AND :dateTo
          ) m
         GROUP BY account_id`,
       replacements

@@ -3,7 +3,19 @@
 /** Validaciones de NexCoffe (Fase 34): lotes, inversiones y plan de labores. */
 const { body, query } = require('express-validator');
 const { paginationRules, uuidParam } = require('./common.validator');
-const { LOT_STATUSES, ACTIVITY_TYPES, UNITS, FUNDING_SOURCES, INTERVAL_UNITS, MIN_FIRST_HARVEST_MONTHS, MAX_FIRST_HARVEST_MONTHS } = require('../constants/coffee');
+const {
+  LOT_STATUSES,
+  ACTIVITY_TYPES,
+  UNITS,
+  FUNDING_SOURCES,
+  INTERVAL_UNITS,
+  MIN_FIRST_HARVEST_MONTHS,
+  MAX_FIRST_HARVEST_MONTHS,
+  WEIGHING_SLOTS,
+  PAYROLL_FUNDING_SOURCES,
+  SALE_UNITS,
+  SALE_DESTINATIONS,
+} = require('../constants/coffee');
 
 const toText = (value) => (typeof value === 'number' ? String(value) : value);
 const optional = (chain) => chain.optional({ values: 'null' });
@@ -141,6 +153,125 @@ const planListRules = [lotFilter(query('lotId').optional()), query('includeInact
 const planCreateRules = planFields(true);
 const planUpdateRules = [uuidParam('id'), ...planFields(false), body('isActive').optional().isBoolean().withMessage('isActive debe ser true o false').toBoolean()];
 
+/* ------------------- Fase 35: recolectores y pesajes ------------------- */
+
+const search = query('search').optional().isString().bail().trim().isLength({ max: 100 }).withMessage('La búsqueda admite máximo 100 caracteres');
+const dateRange = [dateQuery('dateFrom'), dateQuery('dateTo')];
+
+const pickerFields = (required) => {
+  const maybe = (chain) => (required ? chain : chain.optional());
+  return [
+    text(maybe(body('name')), 'El nombre', 2, 120),
+    text(optional(body('documentNumber')), 'La cédula', 0, 30),
+    text(optional(body('phone')), 'El teléfono', 0, 30),
+    text(optional(body('notes')), 'Las notas', 0, 500),
+  ];
+};
+const pickerListRules = [search, query('includeInactive').optional().isBoolean().toBoolean()];
+const pickerCreateRules = pickerFields(true);
+const pickerUpdateRules = [uuidParam('id'), ...pickerFields(false), body('isActive').optional().isBoolean().withMessage('isActive debe ser true o false').toBoolean()];
+
+const priceCreateRules = [date(body('effectiveFrom').optional(), 'La fecha desde'), moneyRule(body('pricePerKg'), 'El precio por kilo'), text(optional(body('notes')), 'Las notas', 0, 300)];
+
+const weighingFields = (required) => {
+  const maybe = (chain) => (required ? chain : chain.optional());
+  return [
+    maybe(body('pickerId')).isUUID().withMessage('Elige el recolector'),
+    body('lotId').optional({ values: 'null' }).isUUID().withMessage('Elige un lote válido o deja «toda la finca»'),
+    date(body('weighDate').optional(), 'La fecha'),
+    oneOf(body('slot').optional(), WEIGHING_SLOTS, 'El momento'),
+    positiveDecimal(maybe(body('kilos')), 'Los kilos', 6, 2),
+    moneyRule(optional(body('pricePerKg')), 'El precio por kilo'),
+    text(optional(body('notes')), 'Las notas', 0, 300),
+  ];
+};
+const weighingListRules = [
+  dateQuery('date'),
+  ...dateRange,
+  query('pickerId').optional().isUUID().withMessage('pickerId debe ser un recolector'),
+  lotFilter(query('lotId').optional()),
+  query('paid').optional().isBoolean().toBoolean(),
+];
+const weighingCreateRules = weighingFields(true);
+const weighingUpdateRules = [uuidParam('id'), ...weighingFields(false)];
+const weekRules = [dateQuery('weekStart')];
+
+/* ------------------------- Fase 35: planillas ------------------------- */
+
+const payrollListRules = [
+  ...paginationRules,
+  ...dateRange,
+  oneOf(query('status').optional(), ['confirmed', 'void'], 'El estado'),
+  oneOf(query('fundingSource').optional(), PAYROLL_FUNDING_SOURCES, 'El origen'),
+  query('accountId').optional().isUUID().withMessage('accountId debe ser una cuenta'),
+  query('includeReversals').optional().isBoolean().toBoolean(),
+];
+const payrollCreateRules = [
+  date(body('weekStart'), 'La semana'),
+  body('pickerIds').optional().isArray({ min: 1, max: 500 }).withMessage('pickerIds debe ser una lista de recolectores'),
+  body('pickerIds.*').isUUID().withMessage('Cada recolector debe ser válido'),
+  date(body('payDate').optional(), 'La fecha de pago'),
+  oneOf(body('fundingSource'), PAYROLL_FUNDING_SOURCES, 'El origen de la plata'),
+  body('financialAccountId').optional({ values: 'null' }).isUUID().withMessage('Elige una cuenta válida'),
+  text(optional(body('fundingNote')), 'El detalle del origen', 0, 200),
+  text(optional(body('notes')), 'Las notas', 0, 1000),
+];
+const payrollUpdateRules = [uuidParam('id'), text(optional(body('fundingNote')), 'El detalle del origen', 0, 200), text(optional(body('notes')), 'Las notas', 0, 1000)];
+
+/* --------------------- Fase 35: bodega y ventas --------------------- */
+
+const batchFields = (required) => {
+  const maybe = (chain) => (required ? chain : chain.optional());
+  return [
+    date(body('producedOn').optional(), 'La fecha'),
+    positiveDecimal(maybe(body('kilos')), 'Los kilos secos', 8, 2),
+    positiveDecimal(optional(body('cherryKilos')), 'Los kilos de cereza', 8, 2),
+    body('lotId').optional({ values: 'null' }).isUUID().withMessage('Elige un lote válido o deja «toda la finca»'),
+    text(optional(body('notes')), 'Las notas', 0, 500),
+  ];
+};
+const batchListRules = [...dateRange, query('lotId').optional().isUUID().withMessage('lotId debe ser un lote')];
+const batchCreateRules = batchFields(true);
+const batchUpdateRules = [uuidParam('id'), ...batchFields(false)];
+
+const saleListRules = [
+  ...paginationRules,
+  ...dateRange,
+  search,
+  oneOf(query('status').optional(), ['confirmed', 'void'], 'El estado'),
+  oneOf(query('destination').optional(), SALE_DESTINATIONS, 'El destino'),
+  query('accountId').optional().isUUID().withMessage('accountId debe ser una cuenta'),
+  query('includeReversals').optional().isBoolean().toBoolean(),
+];
+const saleCreateRules = [
+  date(body('saleDate').optional(), 'La fecha'),
+  text(body('buyer'), 'El comprador', 2, 150),
+  positiveDecimal(body('quantity'), 'La cantidad', 8, 2),
+  oneOf(body('quantityUnit'), SALE_UNITS, 'La unidad de la cantidad'),
+  oneOf(body('priceUnit').optional(), SALE_UNITS, 'La unidad del precio'),
+  moneyRule(body('unitPrice'), 'El precio'),
+  body('deductions')
+    .optional({ values: 'null' })
+    .customSanitizer(toText)
+    .isString()
+    .bail()
+    .trim()
+    .matches(/^\d{1,16}(\.\d{1,2})?$/)
+    .withMessage('Los descuentos deben ser un número con máximo 2 decimales (use punto decimal)'),
+  text(optional(body('deductionNote')), 'El motivo del descuento', 0, 200),
+  oneOf(body('destination'), SALE_DESTINATIONS, 'A dónde entra la plata'),
+  body('financialAccountId').optional({ values: 'null' }).isUUID().withMessage('Elige una cuenta válida'),
+  text(optional(body('destinationNote')), 'El detalle del destino', 0, 200),
+  text(optional(body('notes')), 'Las notas', 0, 1000),
+];
+const saleUpdateRules = [
+  uuidParam('id'),
+  text(body('buyer').optional(), 'El comprador', 2, 150),
+  text(optional(body('deductionNote')), 'El motivo del descuento', 0, 200),
+  text(optional(body('destinationNote')), 'El detalle del destino', 0, 200),
+  text(optional(body('notes')), 'Las notas', 0, 1000),
+];
+
 module.exports = {
   idRules: [uuidParam('id')],
   lotListRules,
@@ -153,4 +284,21 @@ module.exports = {
   planListRules,
   planCreateRules,
   planUpdateRules,
+  pickerListRules,
+  pickerCreateRules,
+  pickerUpdateRules,
+  priceCreateRules,
+  weighingListRules,
+  weighingCreateRules,
+  weighingUpdateRules,
+  weekRules,
+  payrollListRules,
+  payrollCreateRules,
+  payrollUpdateRules,
+  batchListRules,
+  batchCreateRules,
+  batchUpdateRules,
+  saleListRules,
+  saleCreateRules,
+  saleUpdateRules,
 };

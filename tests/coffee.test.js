@@ -167,7 +167,7 @@ describe('Inversiones', () => {
 
     // Reporte de flujo por mes y por cuenta.
     const cashflow = (await api('get', `/reports/cashflow?${period}`, 'super')).body.data;
-    assert.ok(cashflow.columns.some((c) => c.key === 'coffeeInvestments' && c.label === 'Inversión NexCoffe'));
+    assert.ok(cashflow.columns.some((c) => c.key === 'coffeeInvestments' && c.label === 'Salidas a NexCoffe'));
     const byAccount = (await api('get', `/reports/cashflow?${period}&groupBy=account`, 'super')).body.data;
     const row = byAccount.rows.find((r) => r.id === account.id);
     if (row) assert.deepEqual([row.outflows, row.closing], ['350000.00', '1650000.00']);

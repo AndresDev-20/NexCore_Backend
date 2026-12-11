@@ -73,6 +73,12 @@ async function netMovementsUntil(companyId, date, accountIds = null, transaction
        UNION ALL
        SELECT financial_account_id, CASE WHEN kind = 'investment' THEN -amount ELSE amount END FROM coffee_investments
         WHERE company_id = :companyId AND financial_account_id IS NOT NULL AND investment_date <= :date ${accountFilter('financial_account_id')}
+       UNION ALL
+       SELECT financial_account_id, CASE WHEN kind = 'payroll' THEN -amount ELSE amount END FROM coffee_payrolls
+        WHERE company_id = :companyId AND financial_account_id IS NOT NULL AND pay_date <= :date ${accountFilter('financial_account_id')}
+       UNION ALL
+       SELECT financial_account_id, CASE WHEN kind = 'sale' THEN amount ELSE -amount END FROM coffee_sales
+        WHERE company_id = :companyId AND financial_account_id IS NOT NULL AND sale_date <= :date ${accountFilter('financial_account_id')}
      ) movements
      GROUP BY account_id`,
     { companyId, date, accountIds },
@@ -173,6 +179,21 @@ async function movements(companyId, accountId, { dateFrom, dateTo } = {}, { canS
               'Inversión NexCoffe', ${canSeeCoffee ? 'ci.description' : 'NULL'}, ci.created_at
          FROM coffee_investments ci LEFT JOIN coffee_investments co ON co.id = ci.reverses_investment_id
         WHERE ci.company_id = :companyId AND ci.financial_account_id = :accountId AND ci.investment_date BETWEEN :start AND :to
+       UNION ALL
+       SELECT cp.id, 'coffee_payroll', cp.kind, CASE WHEN cp.kind = 'payroll' THEN 'outgoing' ELSE 'incoming' END, cp.status,
+              COALESCE(cp.code, cpo.code), cp.pay_date,
+              CASE WHEN cp.kind = 'payroll' THEN -cp.amount ELSE cp.amount END,
+              'Recolectores NexCoffe',
+              ${canSeeCoffee ? "CONCAT('Semana del ', DATE_FORMAT(cp.week_start, '%d/%m/%Y'), ' · ', cp.pickers, ' recolector(es)')" : 'NULL'}, cp.created_at
+         FROM coffee_payrolls cp LEFT JOIN coffee_payrolls cpo ON cpo.id = cp.reverses_payroll_id
+        WHERE cp.company_id = :companyId AND cp.financial_account_id = :accountId AND cp.pay_date BETWEEN :start AND :to
+       UNION ALL
+       SELECT cs.id, 'coffee_sale', cs.kind, CASE WHEN cs.kind = 'sale' THEN 'incoming' ELSE 'outgoing' END, cs.status,
+              COALESCE(cs.code, cso.code), cs.sale_date,
+              CASE WHEN cs.kind = 'sale' THEN cs.amount ELSE -cs.amount END,
+              'Venta de café NexCoffe', ${canSeeCoffee ? 'cs.buyer' : 'NULL'}, cs.created_at
+         FROM coffee_sales cs LEFT JOIN coffee_sales cso ON cso.id = cs.reverses_sale_id
+        WHERE cs.company_id = :companyId AND cs.financial_account_id = :accountId AND cs.sale_date BETWEEN :start AND :to
      ) m
      ORDER BY date ASC, created_at ASC, id ASC
      LIMIT ${MAX_MOVEMENTS + 1}`,
@@ -286,7 +307,7 @@ async function summary(companyId, { dateFrom, dateTo } = {}, { periodOnly = fals
     throw AppError.validation([{ field: 'dateFrom', location: 'query', message: 'El período máximo es de dos años' }]);
   }
 
-  const [invoicedRows, incurredRows, cashRows, withdrawalRows, coffeeRows, withholdingRows, receivablesOpen, payablesOpen, accountBalances] = await Promise.all([
+  const [invoicedRows, incurredRows, cashRows, withdrawalRows, coffeeRows, coffeeSaleRows, withholdingRows, receivablesOpen, payablesOpen, accountBalances] = await Promise.all([
     documentTotals('receivables', companyId, from, to),
     documentTotals('payables', companyId, from, to),
     // Recibido de clientes y pagado a proveedores (las compensaciones conservan el tercero y restan).
@@ -308,12 +329,27 @@ async function summary(companyId, { dateFrom, dateTo } = {}, { periodOnly = fals
         GROUP BY month`,
       { companyId, from, to }
     ),
-    // Inversión en NexCoffe (Fase 34) pagada desde cuentas de NexCore: sale de caja, no es gasto de Nexoon.
+    // Lo que sale hacia NexCoffe desde cuentas de NexCore: inversiones y gastos (Fase 34) y pagos a
+    // recolectores (Fase 35). Sale de caja, no es gasto de Nexoon.
     select(
-      `SELECT DATE_FORMAT(investment_date, '%Y-%m') AS month,
-              SUM(CASE WHEN kind = 'investment' THEN amount_base ELSE -amount_base END) AS coffee
-         FROM coffee_investments
-        WHERE company_id = :companyId AND financial_account_id IS NOT NULL AND investment_date BETWEEN :from AND :to
+      `SELECT month, SUM(coffee) AS coffee FROM (
+         SELECT DATE_FORMAT(investment_date, '%Y-%m') AS month, CASE WHEN kind = 'investment' THEN amount_base ELSE -amount_base END AS coffee
+           FROM coffee_investments
+          WHERE company_id = :companyId AND financial_account_id IS NOT NULL AND investment_date BETWEEN :from AND :to
+         UNION ALL
+         SELECT DATE_FORMAT(pay_date, '%Y-%m'), CASE WHEN kind = 'payroll' THEN amount_base ELSE -amount_base END
+           FROM coffee_payrolls
+          WHERE company_id = :companyId AND financial_account_id IS NOT NULL AND pay_date BETWEEN :from AND :to
+       ) c
+       GROUP BY month`,
+      { companyId, from, to }
+    ),
+    // Ventas de café (Fase 35) que entran a cuentas de NexCore: entra a caja, no es ingreso de Nexoon.
+    select(
+      `SELECT DATE_FORMAT(sale_date, '%Y-%m') AS month,
+              SUM(CASE WHEN kind = 'sale' THEN amount_base ELSE -amount_base END) AS sales
+         FROM coffee_sales
+        WHERE company_id = :companyId AND financial_account_id IS NOT NULL AND sale_date BETWEEN :from AND :to
         GROUP BY month`,
       { companyId, from, to }
     ),
@@ -341,7 +377,7 @@ async function summary(companyId, { dateFrom, dateTo } = {}, { periodOnly = fals
   ]);
 
   const months = monthsBetween(from, to).map((month) => ({
-    month, invoiced: '0.00', incurred: '0.00', collected: '0.00', spent: '0.00', profit: '0.00', received: '0.00', paid: '0.00', withdrawals: '0.00', coffeeInvestments: '0.00', netCashFlow: '0.00',
+    month, invoiced: '0.00', incurred: '0.00', collected: '0.00', spent: '0.00', profit: '0.00', received: '0.00', paid: '0.00', withdrawals: '0.00', coffeeInvestments: '0.00', coffeeSales: '0.00', netCashFlow: '0.00',
   }));
   const byMonth = new Map(months.map((m) => [m.month, m]));
   const sum = (rows, field) => rows.reduce((acc, r) => addDecimal(acc, money(r[field])), '0.00');
@@ -351,11 +387,12 @@ async function summary(companyId, { dateFrom, dateTo } = {}, { periodOnly = fals
   for (const r of cashRows) Object.assign(byMonth.get(r.month), { received: money(r.received), paid: money(r.paid) });
   for (const r of withdrawalRows) byMonth.get(r.month).withdrawals = money(r.withdrawals);
   for (const r of coffeeRows) byMonth.get(r.month).coffeeInvestments = money(r.coffee);
+  for (const r of coffeeSaleRows) byMonth.get(r.month).coffeeSales = money(r.sales);
   for (const m of months) {
     m.collected = addDecimal(m.received, incomeAdjustments.get(m.month) ?? '0.00');
     m.spent = addDecimal(m.paid, expenseAdjustments.get(m.month) ?? '0.00');
     m.profit = subtractDecimal(m.collected, m.spent);
-    m.netCashFlow = subtractDecimal(subtractDecimal(subtractDecimal(m.received, m.paid), m.withdrawals), m.coffeeInvestments);
+    m.netCashFlow = addDecimal(subtractDecimal(subtractDecimal(subtractDecimal(m.received, m.paid), m.withdrawals), m.coffeeInvestments), m.coffeeSales);
   }
 
   const invoiced = { documents: invoicedRows.reduce((n, r) => n + Number(r.documents), 0), subtotal: sum(invoicedRows, 'subtotal'), tax: sum(invoicedRows, 'tax'), total: sum(invoicedRows, 'total') };
@@ -364,6 +401,7 @@ async function summary(companyId, { dateFrom, dateTo } = {}, { periodOnly = fals
   const paid = sum(cashRows, 'paid');
   const withdrawals = sum(withdrawalRows, 'withdrawals');
   const coffeeInvestments = sum(coffeeRows, 'coffee');
+  const coffeeSales = sum(coffeeSaleRows, 'sales');
   const collected = months.reduce((acc, m) => addDecimal(acc, m.collected), '0.00');
   const spent = months.reduce((acc, m) => addDecimal(acc, m.spent), '0.00');
 
@@ -380,9 +418,11 @@ async function summary(companyId, { dateFrom, dateTo } = {}, { periodOnly = fals
     received,
     paid,
     withdrawals,
-    // Fase 34: inversión en NexCoffe desde cuentas de NexCore (baja la caja, no la utilidad).
+    // NexCoffe desde/hacia cuentas de NexCore: lo que sale (inversiones, gastos y recolectores) y lo que
+    // entra por ventas de café. Mueve la caja, no la utilidad de Nexoon.
     coffeeInvestments,
-    netCashFlow: subtractDecimal(subtractDecimal(subtractDecimal(received, paid), withdrawals), coffeeInvestments),
+    coffeeSales,
+    netCashFlow: addDecimal(subtractDecimal(subtractDecimal(subtractDecimal(received, paid), withdrawals), coffeeInvestments), coffeeSales),
     ...(periodOnly
       ? {}
       : {

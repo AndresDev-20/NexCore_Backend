@@ -66,6 +66,12 @@ const ENTITIES = {
   coffee_lot: ['NexCoffe: lotes', 'un lote de café'],
   coffee_investment: ['NexCoffe: inversiones', 'una inversión en el café'],
   coffee_care_plan: ['NexCoffe: plan de labores', 'una labor del plan'],
+  coffee_picker: ['NexCoffe: recolectores', 'un recolector'],
+  coffee_picking_price: ['NexCoffe: precio del kilo', 'el precio del kilo recogido'],
+  coffee_weighing: ['NexCoffe: pesajes', 'un pesaje'],
+  coffee_payroll: ['NexCoffe: pagos a recolectores', 'una planilla de recolectores'],
+  coffee_dry_batch: ['NexCoffe: entradas a bodega', 'una entrada de café seco'],
+  coffee_sale: ['NexCoffe: ventas de café', 'una venta de café'],
 };
 
 const VERBS = {
