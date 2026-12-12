@@ -239,22 +239,59 @@ ls -lh ~/respaldos/nexcore
 crontab -e
 ```
 
-Agrega esta línea (3:15 a. m., después de Carlos a las 2:30, Armando a las 2:45 y el turno de las 3:00; guarda 14 días):
+Agrega esta línea (3:15 a. m., después de Carlos a las 2:30 y Armando a las 2:45):
 
 ```
 15 3 * * * bash /home/nexoon/apps/nexcore/deploy/backup.sh >> /home/nexoon/respaldos/nexcore/respaldo.log 2>&1
 ```
 
-Cada noche quedan `nexcore_db_FECHA.sql.gz` (la base) y `nexcore_docs_FECHA.tar.gz` (los documentos). La copia fuera del VPS (Google Drive cifrado) llega en la tarea 30.3.
+Cada noche (Fase 30.3):
 
-**Restaurar** (solo si hace falta, con la API detenida):
+- `diarias/nexcore_db_FECHA.sql.gz` (la base, verificada: el volcado debe terminar en «Dump completed») y `diarias/nexcore_docs_FECHA.tar.gz` (los documentos, verificados).
+- Rotación local: 7 diarias; los domingos pasan a `semanales/` (quedan 4) y el día 1 a `mensuales/` (quedan 6). Son enlaces duros: no ocupan espacio de más.
+- Copia **cifrada** en Google Drive, carpeta `NexCore-respaldos` (con el remoto `gdrive:` que ya existe): diarias 30 días y mensuales 12 meses. Google solo ve archivos cifrados, con nombres cifrados.
+
+### 13.1 La clave de cifrado (una sola vez)
+
+Sin esta clave las copias de Drive **no se pueden abrir**. Guárdala también fuera del VPS (en tu gestor de contraseñas): si el VPS se pierde, es lo único que permite recuperar las copias.
+
+```bash
+umask 077
+openssl rand -base64 48 | tr -d '\n=/+' | cut -c1-48 > ~/.nexcore-backup-key
+chmod 600 ~/.nexcore-backup-key
+cat ~/.nexcore-backup-key   # cópiala a tu gestor de contraseñas
+bash ~/apps/nexcore/deploy/backup.sh --check
+```
+
+El remoto cifrado se arma con variables de entorno dentro de los scripts: **no** se toca `~/.config/rclone/rclone.conf`, que usan Carlos y Armando.
+
+### 13.2 Base aparte para probar restauraciones (una sola vez, con sudo)
+
+```bash
+sudo mysql -e "CREATE DATABASE IF NOT EXISTS nexcore_restore CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; GRANT ALL PRIVILEGES ON nexcore_restore.* TO 'nexcore'@'localhost'; FLUSH PRIVILEGES;"
+```
+
+### 13.3 Restaurar
+
+```bash
+bash ~/apps/nexcore/deploy/restore.sh --list                      # copias locales y en Drive
+bash ~/apps/nexcore/deploy/restore.sh                             # la más reciente, en nexcore_restore, con verificación
+bash ~/apps/nexcore/deploy/restore.sh --from-drive diarias/nexcore_db_FECHA.sql.gz
+```
+
+Por defecto **nunca** toca producción: restaura en `nexcore_restore` y compara tablas, migraciones y conteos. Haz una prueba así cada mes.
+
+Para recuperar producción de verdad (con la API detenida):
 
 ```bash
 pm2 stop nexcore-api
-gunzip -c ~/respaldos/nexcore/nexcore_db_FECHA.sql.gz | mysql --defaults-file=~/.nexcore-my.cnf nexcore
-tar -xzf ~/respaldos/nexcore/nexcore_docs_FECHA.tar.gz -C ~/data/nexcore
+bash ~/apps/nexcore/deploy/restore.sh ~/respaldos/nexcore/diarias/nexcore_db_FECHA.sql.gz --into-production
+bash ~/apps/nexcore/deploy/restore.sh --docs ~/respaldos/nexcore/diarias/nexcore_docs_FECHA.tar.gz ~/data/nexcore-restaurado
+# revisa los documentos, cámbialos por los de STORAGE_DIR y luego:
 pm2 start nexcore-api
 ```
+
+`--into-production` pide escribir el nombre de la base y saca antes una copia de lo que hay.
 
 ## 14. Actualizar
 
